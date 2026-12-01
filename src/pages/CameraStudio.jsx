@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { filters } from "../data/filters";
 import { saveMemory } from "../utils/memoryStorage";
 import "./CameraStudio.css";
+import "./CameraStudioFullscreen.css";
 
 const defaultAdjustments = {
   brightness: 100,
@@ -26,6 +27,23 @@ const frameColors = {
   Midnight: "#24211f",
 };
 
+const ratios = {
+  "1:1": 1,
+  "4:3": 4 / 3,
+  "3:4": 3 / 4,
+  "16:9": 16 / 9,
+  "9:16": 9 / 16,
+};
+
+const ratioOptions = [
+  "1:1",
+  "4:3",
+  "3:4",
+  "16:9",
+  "9:16",
+  "FULL",
+];
+
 function readSaved(key, fallback) {
   try {
     const saved = localStorage.getItem(key);
@@ -33,6 +51,10 @@ function readSaved(key, fallback) {
   } catch {
     return fallback;
   }
+}
+
+function getScreenRatio() {
+  return window.innerWidth / window.innerHeight;
 }
 
 function CameraStudio({ onBack }) {
@@ -47,6 +69,11 @@ function CameraStudio({ onBack }) {
   const [facingMode, setFacingMode] = useState("user");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mode, setMode] = useState("photo");
+
+  // FULL SCREEN
+
+  const [fullscreen, setFullscreen] = useState(false);
+  const [screenRatio, setScreenRatio] = useState(getScreenRatio);
 
   const [capturedPhoto, setCapturedPhoto] = useState(null);
   const [countdown, setCountdown] = useState(null);
@@ -79,7 +106,7 @@ function CameraStudio({ onBack }) {
 
   const [presetName, setPresetName] = useState("");
 
-  // REMEMBER FILTERS AND SETTINGS
+  // REMEMBER SETTINGS
 
   useEffect(() => {
     localStorage.setItem(
@@ -108,6 +135,43 @@ function CameraStudio({ onBack }) {
       JSON.stringify(presets)
     );
   }, [presets]);
+
+  // SCREEN SIZE
+
+  useEffect(() => {
+    function handleResize() {
+      setScreenRatio(getScreenRatio());
+    }
+
+    window.addEventListener("resize", handleResize);
+
+    return () => {
+      window.removeEventListener("resize", handleResize);
+    };
+  }, []);
+
+  // FULL SCREEN SCROLL LOCK
+
+  useEffect(() => {
+    if (!fullscreen) return;
+
+    const previousOverflow = document.body.style.overflow;
+
+    document.body.style.overflow = "hidden";
+
+    function handleKeyDown(event) {
+      if (event.key === "Escape") {
+        setFullscreen(false);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [fullscreen]);
 
   // CAMERA STREAM
 
@@ -154,6 +218,7 @@ function CameraStudio({ onBack }) {
           );
 
           setCameraOn(false);
+          setFullscreen(false);
         }
       }
     }
@@ -174,6 +239,20 @@ function CameraStudio({ onBack }) {
       }
     };
   }, [cameraOn, facingMode]);
+
+  // RECONNECT PREVIEW WHEN SWITCHING SCREEN MODES
+
+  useEffect(() => {
+    if (
+      cameraOn &&
+      videoRef.current &&
+      streamRef.current
+    ) {
+      videoRef.current.srcObject = streamRef.current;
+
+      videoRef.current.play().catch(console.error);
+    }
+  }, [fullscreen, cameraOn]);
 
   useEffect(() => {
     return () => {
@@ -202,6 +281,7 @@ function CameraStudio({ onBack }) {
 
   function closeCamera() {
     cancelCountdown();
+    setFullscreen(false);
     setCameraOn(false);
   }
 
@@ -211,6 +291,21 @@ function CameraStudio({ onBack }) {
     setFacingMode((previous) =>
       previous === "user" ? "environment" : "user"
     );
+  }
+
+  function openFullscreen() {
+    setScreenRatio(getScreenRatio());
+    setSettingsOpen(false);
+    setFullscreen(true);
+
+    if (!cameraOn) {
+      openCamera();
+    }
+  }
+
+  function exitFullscreen() {
+    cancelCountdown();
+    setFullscreen(false);
   }
 
   function updateAdjustment(name, value) {
@@ -225,6 +320,17 @@ function CameraStudio({ onBack }) {
       ...previous,
       [name]: value,
     }));
+  }
+
+  function changeTimer() {
+    const timers = [0, 3, 5, 10];
+
+    const index = timers.indexOf(cameraSettings.timer);
+
+    updateCameraSetting(
+      "timer",
+      timers[(index + 1) % timers.length]
+    );
   }
 
   // CUSTOM PRESETS
@@ -287,12 +393,14 @@ function CameraStudio({ onBack }) {
   const isCreamy =
     selectedFilter === "Creamy Soft Glow";
 
-  const previewRatio =
-    cameraSettings.ratio === "1:1"
-      ? "1 / 1"
-      : cameraSettings.ratio === "16:9"
-      ? "16 / 9"
-      : "4 / 3";
+  // ALL SIX ASPECT RATIOS
+
+  const currentRatio =
+    cameraSettings.ratio === "FULL"
+      ? screenRatio
+      : ratios[cameraSettings.ratio] || 4 / 3;
+
+  const previewRatio = String(currentRatio);
 
   // TAKE PHOTO
 
@@ -307,7 +415,6 @@ function CameraStudio({ onBack }) {
     if (capturingRef.current) return;
 
     capturingRef.current = true;
-
     setCapturing(true);
     setMessage("");
 
@@ -346,10 +453,8 @@ function CameraStudio({ onBack }) {
 
     if (!video || !canvas || !video.videoWidth) {
       capturingRef.current = false;
-
       setCapturing(false);
       setMessage("Camera is not ready.");
-
       return;
     }
 
@@ -363,12 +468,7 @@ function CameraStudio({ onBack }) {
       const sourceWidth = video.videoWidth;
       const sourceHeight = video.videoHeight;
 
-      const ratio =
-        cameraSettings.ratio === "1:1"
-          ? 1
-          : cameraSettings.ratio === "16:9"
-          ? 16 / 9
-          : 4 / 3;
+      const ratio = currentRatio;
 
       let cropWidth = sourceWidth;
       let cropHeight = sourceHeight;
@@ -583,18 +683,20 @@ function CameraStudio({ onBack }) {
       setMessage(
         "Your moment has been captured!"
       );
+
+      // RETURN TO PHOTO REVIEW
+
+      setFullscreen(false);
     } catch (error) {
       console.error(error);
-
       setMessage("Unable to capture photo.");
     } finally {
       capturingRef.current = false;
-
       setCapturing(false);
     }
   }
 
-  // DOWNLOAD NORMAL PHOTO AND SAVE TO CAMERA ROLL
+  // DOWNLOAD NORMAL PHOTO
 
   async function downloadPhoto() {
     if (!capturedPhoto) return;
@@ -628,7 +730,7 @@ function CameraStudio({ onBack }) {
     }
   }
 
-  // DOWNLOAD POLAROID AND SAVE TO CAMERA ROLL
+  // DOWNLOAD POLAROID
 
   async function downloadPolaroid() {
     if (!capturedPhoto) return;
@@ -725,7 +827,6 @@ function CameraStudio({ onBack }) {
             line
           ) {
             lines.push(line);
-
             line = word;
           } else {
             line = test;
@@ -765,12 +866,8 @@ function CameraStudio({ onBack }) {
         context.globalAlpha = 1;
       }
 
-      // CREATE FINAL IMAGE
-
       const finalImage =
         canvas.toDataURL("image/png");
-
-      // DOWNLOAD POLAROID
 
       const link = document.createElement("a");
 
@@ -783,8 +880,6 @@ function CameraStudio({ onBack }) {
 
       link.click();
       link.remove();
-
-      // SAVE POLAROID TO CAMERA ROLL
 
       try {
         await saveMemory(
@@ -805,12 +900,9 @@ function CameraStudio({ onBack }) {
       }
     } catch (error) {
       console.error(error);
-
       setMessage("Unable to create Polaroid.");
     }
   }
-
-  // RETAKE PHOTO
 
   function retakePhoto() {
     setCapturedPhoto(null);
@@ -822,13 +914,107 @@ function CameraStudio({ onBack }) {
     onBack();
   }
 
+  // SHARED CAMERA VIEWFINDER
+
+  function renderViewfinder() {
+    return (
+      <div
+        className="studio-viewfinder"
+        style={{
+          aspectRatio: previewRatio,
+          "--camera-ratio": currentRatio,
+        }}
+      >
+        {cameraOn ? (
+          <>
+            <video
+              ref={videoRef}
+              autoPlay
+              muted
+              playsInline
+              style={{
+                filter: videoEffect,
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+
+                transform:
+                  facingMode === "user" &&
+                  cameraSettings.mirror
+                    ? "scaleX(-1)"
+                    : "none",
+              }}
+            />
+
+            <div
+              className="studio-grain"
+              style={{
+                opacity: adjustments.grain / 100,
+              }}
+            />
+
+            <div
+              className="studio-glow"
+              style={{
+                opacity: adjustments.glow / 100,
+              }}
+            />
+
+            <div
+              className="studio-vignette"
+              style={{
+                opacity: adjustments.vignette / 100,
+              }}
+            />
+
+            {isCreamy && (
+              <div className="creamy-glow-layer" />
+            )}
+          </>
+        ) : (
+          <div className="studio-placeholder">
+            <h2>READY?</h2>
+
+            <p>
+              {cameraError ||
+                "YOUR NEXT MEMORY AWAITS"}
+            </p>
+
+            <button onClick={openCamera}>
+              START CAMERA
+            </button>
+          </div>
+        )}
+
+        {!fullscreen && (
+          <button
+            className="studio-expand-button"
+            onClick={openFullscreen}
+            disabled={capturing}
+          >
+            ⛶ FULL SCREEN
+          </button>
+        )}
+
+        {countdown !== null && (
+          <div className="studio-countdown">
+            {countdown}
+          </div>
+        )}
+
+        {flashActive && (
+          <div className="studio-flash" />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="studio-page">
 
-      {/* HEADER */}
+      {/* NORMAL CAMERA HEADER */}
 
       <header className="studio-header">
-
         <button onClick={handleBack}>
           ← BACK
         </button>
@@ -842,478 +1028,611 @@ function CameraStudio({ onBack }) {
         >
           SETTINGS
         </button>
-
       </header>
 
-      <div className="studio-layout">
+      {/* FULL SCREEN CAMERA */}
 
-        <div className="studio-camera">
+      {fullscreen ? (
+        <div
+          className="studio-fullscreen"
+          style={{
+            "--camera-ratio": currentRatio,
+          }}
+        >
+          <div className="studio-fullscreen-header">
 
-          {/* PHOTO / POLAROID SWITCH */}
-
-          <div className="cam-mode-switch">
-
-            <button
-              className={
-                mode === "photo" ? "active" : ""
-              }
-              onClick={() => setMode("photo")}
-            >
-              PHOTO
+            <button onClick={exitFullscreen}>
+              × EXIT
             </button>
-
-            <button
-              className={
-                mode === "polaroid" ? "active" : ""
-              }
-              onClick={() => setMode("polaroid")}
-            >
-              POLAROID
-            </button>
-
-          </div>
-
-          <div className="studio-camera-top">
-
-            <span>CAM_001</span>
 
             <span>
-              {cameraOn ? "● LIVE" : "● STANDBY"}
+              {mode.toUpperCase()} · {cameraSettings.ratio}
+            </span>
+
+            <span>
+              {cameraOn ? "● LIVE" : "STANDBY"}
             </span>
 
           </div>
 
-          {/* LIVE VIEWFINDER */}
+          {/* LARGE CAMERA PREVIEW */}
 
-          <div
-            className="studio-viewfinder"
-            style={{
-              aspectRatio: previewRatio,
-            }}
-          >
+          <div className="studio-fullscreen-preview">
+            {renderViewfinder()}
+          </div>
 
-            {cameraOn ? (
-              <>
+          {/* FULL SCREEN CONTROLS */}
 
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  muted
-                  playsInline
-                  style={{
-                    filter: videoEffect,
+          <div className="studio-fullscreen-controls">
 
-                    transform:
-                      facingMode === "user" &&
-                      cameraSettings.mirror
-                        ? "scaleX(-1)"
-                        : "none",
-                  }}
-                />
+            {/* FILTER SELECTION */}
 
-                <div
-                  className="studio-grain"
-                  style={{
-                    opacity:
-                      adjustments.grain / 100,
-                  }}
-                />
+            <select
+              className="studio-fullscreen-filter"
+              value={selectedFilter}
+              disabled={capturing}
+              onChange={(event) =>
+                setSelectedFilter(event.target.value)
+              }
+            >
+              <option value="None">
+                ORIGINAL
+              </option>
 
-                <div
-                  className="studio-glow"
-                  style={{
-                    opacity:
-                      adjustments.glow / 100,
-                  }}
-                />
+              {filters.map((filter) => (
+                <option
+                  key={filter.name}
+                  value={filter.name}
+                >
+                  {filter.name.toUpperCase()}
+                </option>
+              ))}
+            </select>
 
-                <div
-                  className="studio-vignette"
-                  style={{
-                    opacity:
-                      adjustments.vignette / 100,
-                  }}
-                />
+            {/* ASPECT RATIOS */}
 
-                {isCreamy && (
-                  <div className="creamy-glow-layer" />
-                )}
+            <div className="studio-fullscreen-ratios">
 
-              </>
-            ) : (
-
-              <div className="studio-placeholder">
-
-                <h2>READY?</h2>
-
-                <p>
-                  {cameraError ||
-                    "YOUR NEXT MEMORY AWAITS"}
-                </p>
-
-                <button onClick={openCamera}>
-                  START CAMERA
+              {ratioOptions.map((ratio) => (
+                <button
+                  key={ratio}
+                  disabled={capturing}
+                  className={
+                    cameraSettings.ratio === ratio
+                      ? "active"
+                      : ""
+                  }
+                  onClick={() =>
+                    updateCameraSetting("ratio", ratio)
+                  }
+                >
+                  {ratio}
                 </button>
-
-              </div>
-            )}
-
-            {countdown !== null && (
-              <div className="studio-countdown">
-                {countdown}
-              </div>
-            )}
-
-            {flashActive && (
-              <div className="studio-flash" />
-            )}
-
-          </div>
-
-          <div className="studio-camera-bottom">
-
-            <span>
-              {selectedFilter.toUpperCase()}
-            </span>
-
-            <span>
-              {cameraSettings.ratio}
-            </span>
-
-          </div>
-
-          {/* FILTER CAROUSEL */}
-
-          <div className="studio-filter-section">
-
-            <div className="studio-filter-heading">
-
-              <span>CHOOSE YOUR FILTER</span>
-
-              <span>
-                {filters.length} FILTERS
-              </span>
+              ))}
 
             </div>
 
-            <div className="studio-filter-list">
+            {/* FLASH AND TIMER */}
 
-              {filters.map((filter) => (
-
-                <button
-                  type="button"
-                  key={filter.name}
-                  className={`studio-filter ${
-                    selectedFilter === filter.name
-                      ? "selected"
-                      : ""
-                  }`}
-                  onClick={() =>
-                    setSelectedFilter(filter.name)
-                  }
-                >
-
-                  <div
-                    className="studio-filter-thumbnail"
-                    style={{
-                      filter: filter.effect,
-                    }}
-                  />
-
-                  <span>{filter.name}</span>
-
-                </button>
-
-              ))}
+            <div className="studio-fullscreen-options">
 
               <button
-                type="button"
-                className={`studio-filter ${
-                  selectedFilter === "None"
-                    ? "selected"
-                    : ""
-                }`}
+                disabled={capturing}
                 onClick={() =>
-                  setSelectedFilter("None")
+                  updateCameraSetting(
+                    "flash",
+                    !cameraSettings.flash
+                  )
                 }
               >
+                FLASH {cameraSettings.flash ? "ON" : "OFF"}
+              </button>
 
-                <div className="studio-filter-thumbnail none-filter" />
+              <button
+                disabled={capturing}
+                onClick={changeTimer}
+              >
+                TIMER{" "}
+                {cameraSettings.timer === 0
+                  ? "OFF"
+                  : `${cameraSettings.timer}s`}
+              </button>
 
-                <span>ORIGINAL</span>
-
+              <button
+                disabled={capturing}
+                onClick={() =>
+                  updateCameraSetting(
+                    "mirror",
+                    !cameraSettings.mirror
+                  )
+                }
+              >
+                MIRROR {cameraSettings.mirror ? "ON" : "OFF"}
               </button>
 
             </div>
 
+            {/* PHOTO AND POLAROID */}
+
+            <div className="studio-fullscreen-options">
+
+              <button
+                disabled={capturing}
+                style={{
+                  background:
+                    mode === "photo"
+                      ? "#dfb5a5"
+                      : "#302b28",
+                  color:
+                    mode === "photo"
+                      ? "#24211f"
+                      : "white",
+                }}
+                onClick={() => setMode("photo")}
+              >
+                PHOTO
+              </button>
+
+              <button
+                disabled={capturing}
+                style={{
+                  background:
+                    mode === "polaroid"
+                      ? "#dfb5a5"
+                      : "#302b28",
+                  color:
+                    mode === "polaroid"
+                      ? "#24211f"
+                      : "white",
+                }}
+                onClick={() => setMode("polaroid")}
+              >
+                POLAROID
+              </button>
+
+            </div>
+
+            {/* SHUTTER BUTTON */}
+
+            <div className="studio-fullscreen-actions">
+
+              <button
+                onClick={exitFullscreen}
+              >
+                MINIMIZE
+              </button>
+
+              <button
+                className="studio-fullscreen-shutter"
+                onClick={takePhoto}
+                disabled={!cameraOn || capturing}
+                aria-label="Take photo"
+              >
+                <span />
+              </button>
+
+              <button
+                onClick={switchCamera}
+                disabled={capturing}
+              >
+                FLIP CAM
+              </button>
+
+            </div>
+
+            {message && (
+              <p
+                style={{
+                  textAlign: "center",
+                  fontSize: "12px",
+                  color: "#dfb5a5",
+                }}
+              >
+                {message}
+              </p>
+            )}
+
           </div>
+        </div>
+      ) : (
 
-          {/* CAMERA ACTIONS */}
+        /* ORIGINAL NORMAL CAMERA LAYOUT */
 
-          <div className="studio-actions">
+        <div className="studio-layout">
 
-            <button
-              className="studio-small-button"
-              onClick={() => setSettingsOpen(true)}
-            >
-              SETTINGS
-            </button>
+          <div className="studio-camera">
 
-            <button
-              className="studio-shutter"
-              onClick={takePhoto}
-              disabled={!cameraOn || capturing}
-              title="Take photo"
-            >
-              <span />
-            </button>
+            {/* PHOTO / POLAROID SWITCH */}
 
-            <button
-              className="studio-small-button"
-              onClick={switchCamera}
-              disabled={capturing}
-            >
-              FLIP CAM
-            </button>
+            <div className="cam-mode-switch">
 
-          </div>
+              <button
+                className={
+                  mode === "photo" ? "active" : ""
+                }
+                onClick={() => setMode("photo")}
+              >
+                PHOTO
+              </button>
 
-          {message && (
-            <p className="studio-message">
-              {message}
-            </p>
-          )}
+              <button
+                className={
+                  mode === "polaroid" ? "active" : ""
+                }
+                onClick={() => setMode("polaroid")}
+              >
+                POLAROID
+              </button>
 
-          {/* CAPTURED PHOTO PREVIEW */}
+            </div>
 
-          {capturedPhoto && (
+            <div className="studio-camera-top">
 
-            <div className="studio-capture-preview">
+              <span>CAM_001</span>
 
-              <h3>
-                {mode === "polaroid"
-                  ? "YOUR LITTLE MEMORY."
-                  : "YOUR MOMENT, CAPTURED."}
-              </h3>
+              <span>
+                {cameraOn ? "● LIVE" : "● STANDBY"}
+              </span>
 
-              {mode === "polaroid" ? (
-                <>
+            </div>
 
-                  {/* POLAROID PREVIEW */}
+            {/* LIVE VIEWFINDER */}
 
-                  <div
-                    className="polaroid-preview"
-                    style={{
-                      background:
-                        frameColors[polaroidFrame],
+            {renderViewfinder()}
 
-                      color:
-                        polaroidFrame === "Midnight"
-                          ? "white"
-                          : "#3d342e",
-                    }}
+            <div className="studio-camera-bottom">
+
+              <span>
+                {selectedFilter.toUpperCase()}
+              </span>
+
+              <span>
+                {cameraSettings.ratio}
+              </span>
+
+            </div>
+
+            {/* FILTER CAROUSEL */}
+
+            <div className="studio-filter-section">
+
+              <div className="studio-filter-heading">
+
+                <span>CHOOSE YOUR FILTER</span>
+
+                <span>
+                  {filters.length} FILTERS
+                </span>
+
+              </div>
+
+              <div className="studio-filter-list">
+
+                {filters.map((filter) => (
+
+                  <button
+                    type="button"
+                    key={filter.name}
+                    className={`studio-filter ${
+                      selectedFilter === filter.name
+                        ? "selected"
+                        : ""
+                    }`}
+                    onClick={() =>
+                      setSelectedFilter(filter.name)
+                    }
                   >
 
-                    <img
-                      src={capturedPhoto}
-                      alt="Polaroid photograph"
+                    <div
+                      className="studio-filter-thumbnail"
+                      style={{
+                        filter: filter.effect,
+                      }}
                     />
 
-                    <div className="polaroid-caption">
+                    <span>{filter.name}</span>
 
-                      {caption ||
-                        "a little moment in time"}
+                  </button>
 
-                    </div>
+                ))}
 
-                    {showDate && (
+                <button
+                  type="button"
+                  className={`studio-filter ${
+                    selectedFilter === "None"
+                      ? "selected"
+                      : ""
+                  }`}
+                  onClick={() =>
+                    setSelectedFilter("None")
+                  }
+                >
 
-                      <div className="polaroid-date">
-                        {photoDate}
+                  <div className="studio-filter-thumbnail none-filter" />
+
+                  <span>ORIGINAL</span>
+
+                </button>
+
+              </div>
+
+            </div>
+
+            {/* CAMERA ACTIONS */}
+
+            <div className="studio-actions">
+
+              <button
+                className="studio-small-button"
+                onClick={() => setSettingsOpen(true)}
+              >
+                SETTINGS
+              </button>
+
+              <button
+                className="studio-shutter"
+                onClick={takePhoto}
+                disabled={!cameraOn || capturing}
+                title="Take photo"
+              >
+                <span />
+              </button>
+
+              <button
+                className="studio-small-button"
+                onClick={switchCamera}
+                disabled={capturing}
+              >
+                FLIP CAM
+              </button>
+
+            </div>
+
+            {message && (
+              <p className="studio-message">
+                {message}
+              </p>
+            )}
+
+            {/* CAPTURED PHOTO PREVIEW */}
+
+            {capturedPhoto && (
+
+              <div className="studio-capture-preview">
+
+                <h3>
+                  {mode === "polaroid"
+                    ? "YOUR LITTLE MEMORY."
+                    : "YOUR MOMENT, CAPTURED."}
+                </h3>
+
+                {mode === "polaroid" ? (
+                  <>
+
+                    {/* POLAROID PREVIEW */}
+
+                    <div
+                      className="polaroid-preview"
+                      style={{
+                        background:
+                          frameColors[polaroidFrame],
+
+                        color:
+                          polaroidFrame === "Midnight"
+                            ? "white"
+                            : "#3d342e",
+                      }}
+                    >
+
+                      <img
+                        src={capturedPhoto}
+                        alt="Polaroid photograph"
+                      />
+
+                      <div className="polaroid-caption">
+
+                        {caption ||
+                          "a little moment in time"}
+
                       </div>
 
-                    )}
+                      {showDate && (
 
-                  </div>
+                        <div className="polaroid-date">
+                          {photoDate}
+                        </div>
 
-                  {/* POLAROID EDITOR */}
-
-                  <div className="polaroid-editor">
-
-                    <h3>
-                      PERSONALIZE YOUR POLAROID
-                    </h3>
-
-                    <div className="polaroid-frame-options">
-
-                      {Object.keys(frameColors).map(
-                        (frame) => (
-
-                          <button
-                            key={frame}
-                            className={
-                              polaroidFrame === frame
-                                ? "active"
-                                : ""
-                            }
-                            onClick={() =>
-                              setPolaroidFrame(frame)
-                            }
-                          >
-
-                            <span
-                              className="polaroid-color-swatch"
-                              style={{
-                                background:
-                                  frameColors[frame],
-                              }}
-                            />
-
-                            {frame.toUpperCase()}
-
-                          </button>
-
-                        )
                       )}
 
                     </div>
 
-                    <label>
+                    {/* POLAROID EDITOR */}
 
-                      CAPTION
+                    <div className="polaroid-editor">
 
-                      <input
-                        type="text"
-                        maxLength={80}
-                        placeholder="e.g. somewhere in my dreams"
-                        value={caption}
-                        onChange={(event) =>
-                          setCaption(event.target.value)
-                        }
-                      />
+                      <h3>
+                        PERSONALIZE YOUR POLAROID
+                      </h3>
 
-                    </label>
+                      <div className="polaroid-frame-options">
 
-                    <label>
+                        {Object.keys(frameColors).map(
+                          (frame) => (
 
-                      DATE
+                            <button
+                              key={frame}
+                              className={
+                                polaroidFrame === frame
+                                  ? "active"
+                                  : ""
+                              }
+                              onClick={() =>
+                                setPolaroidFrame(frame)
+                              }
+                            >
 
-                      <input
-                        type="text"
-                        maxLength={30}
-                        value={photoDate}
-                        onChange={(event) =>
-                          setPhotoDate(event.target.value)
-                        }
-                      />
+                              <span
+                                className="polaroid-color-swatch"
+                                style={{
+                                  background:
+                                    frameColors[frame],
+                                }}
+                              />
 
-                    </label>
+                              {frame.toUpperCase()}
 
-                    <label className="polaroid-date-toggle">
+                            </button>
 
-                      <input
-                        type="checkbox"
-                        checked={showDate}
-                        onChange={(event) =>
-                          setShowDate(
-                            event.target.checked
                           )
+                        )}
+
+                      </div>
+
+                      <label>
+
+                        CAPTION
+
+                        <input
+                          type="text"
+                          maxLength={80}
+                          placeholder="e.g. somewhere in my dreams"
+                          value={caption}
+                          onChange={(event) =>
+                            setCaption(event.target.value)
+                          }
+                        />
+
+                      </label>
+
+                      <label>
+
+                        DATE
+
+                        <input
+                          type="text"
+                          maxLength={30}
+                          value={photoDate}
+                          onChange={(event) =>
+                            setPhotoDate(event.target.value)
+                          }
+                        />
+
+                      </label>
+
+                      <label className="polaroid-date-toggle">
+
+                        <input
+                          type="checkbox"
+                          checked={showDate}
+                          onChange={(event) =>
+                            setShowDate(
+                              event.target.checked
+                            )
+                          }
+                        />
+
+                        SHOW DATE ON POLAROID
+
+                      </label>
+
+                    </div>
+
+                    <div className="studio-capture-buttons">
+
+                      <button onClick={retakePhoto}>
+                        RETAKE
+                      </button>
+
+                      <button onClick={downloadPolaroid}>
+                        DOWNLOAD POLAROID
+                      </button>
+
+                    </div>
+
+                  </>
+                ) : (
+                  <>
+
+                    <img
+                      src={capturedPhoto}
+                      alt="Captured photo"
+                    />
+
+                    <div className="studio-capture-buttons">
+
+                      <button onClick={retakePhoto}>
+                        RETAKE
+                      </button>
+
+                      <button onClick={downloadPhoto}>
+                        DOWNLOAD PHOTO
+                      </button>
+
+                      <button
+                        onClick={() =>
+                          setMode("polaroid")
                         }
-                      />
+                      >
+                        MAKE POLAROID
+                      </button>
 
-                      SHOW DATE ON POLAROID
+                    </div>
 
-                    </label>
+                  </>
+                )}
 
-                  </div>
+              </div>
 
-                  <div className="studio-capture-buttons">
+            )}
 
-                    <button onClick={retakePhoto}>
-                      RETAKE
-                    </button>
+          </div>
 
-                    <button onClick={downloadPolaroid}>
-                      DOWNLOAD POLAROID
-                    </button>
+          {/* DESKTOP SIDE PANEL */}
 
-                  </div>
+          <aside className="studio-side-panel">
 
-                </>
-              ) : (
-                <>
+            <p className="eyebrow">
+              YOUR PERSONAL CAMERA
+            </p>
 
-                  <img
-                    src={capturedPhoto}
-                    alt="Captured photo"
-                  />
+            <h2>MAKE IT YOURS.</h2>
 
-                  <div className="studio-capture-buttons">
+            <p>
+              Capture a little nostalgia, customize
+              your filters, and turn your favorite
+              moments into Polaroids.
+            </p>
 
-                    <button onClick={retakePhoto}>
-                      RETAKE
-                    </button>
+            <button
+              onClick={() => setSettingsOpen(true)}
+            >
+              CUSTOMIZE CAMERA
+            </button>
 
-                    <button onClick={downloadPhoto}>
-                      DOWNLOAD PHOTO
-                    </button>
+            <button
+              onClick={openFullscreen}
+              disabled={capturing}
+            >
+              FULL SCREEN CAMERA
+            </button>
 
-                    <button
-                      onClick={() =>
-                        setMode("polaroid")
-                      }
-                    >
-                      MAKE POLAROID
-                    </button>
+            {cameraOn && (
 
-                  </div>
+              <button onClick={closeCamera}>
+                TURN OFF CAMERA
+              </button>
 
-                </>
-              )}
+            )}
 
-            </div>
-
-          )}
+          </aside>
 
         </div>
 
-        {/* DESKTOP SIDE PANEL */}
-
-        <aside className="studio-side-panel">
-
-          <p className="eyebrow">
-            YOUR PERSONAL CAMERA
-          </p>
-
-          <h2>MAKE IT YOURS.</h2>
-
-          <p>
-            Capture a little nostalgia, customize
-            your filters, and turn your favorite
-            moments into Polaroids.
-          </p>
-
-          <button
-            onClick={() => setSettingsOpen(true)}
-          >
-            CUSTOMIZE CAMERA
-          </button>
-
-          {cameraOn && (
-
-            <button onClick={closeCamera}>
-              TURN OFF CAMERA
-            </button>
-
-          )}
-
-        </aside>
-
-      </div>
+      )}
 
       {/* SETTINGS DRAWER */}
 
-      {settingsOpen && (
+      {settingsOpen && !fullscreen && (
 
         <div
           className="studio-drawer-backdrop"
@@ -1470,6 +1789,8 @@ function CameraStudio({ onBack }) {
 
             </label>
 
+            {/* UPDATED ASPECT RATIOS */}
+
             <label className="studio-select">
 
               Aspect Ratio
@@ -1484,16 +1805,28 @@ function CameraStudio({ onBack }) {
                 }
               >
 
-                <option value="4:3">
-                  4:3 Classic
-                </option>
-
                 <option value="1:1">
                   1:1 Square
                 </option>
 
+                <option value="4:3">
+                  4:3 Classic
+                </option>
+
+                <option value="3:4">
+                  3:4 Portrait
+                </option>
+
                 <option value="16:9">
                   16:9 Wide
+                </option>
+
+                <option value="9:16">
+                  9:16 Vertical
+                </option>
+
+                <option value="FULL">
+                  FULL Screen
                 </option>
 
               </select>
@@ -1503,6 +1836,7 @@ function CameraStudio({ onBack }) {
             <p className="studio-note">
               Flash uses a simulated light effect.
               Countdown works when taking photos.
+              FULL uses your screen proportions.
             </p>
 
             {/* CUSTOM FILTER PRESETS */}

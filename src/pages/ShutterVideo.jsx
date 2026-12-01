@@ -1,8 +1,8 @@
-
 import { useEffect, useRef, useState } from "react";
 import { filters } from "../data/filters";
 import { saveVideo } from "../utils/memoryStorage";
 import "./ShutterVideo.css";
+import "./ShutterVideoFullscreen.css";
 
 const videoFilters = [
   {
@@ -112,7 +112,44 @@ const dimensions = {
   "9:16": [540, 960],
   "1:1": [640, 640],
   "4:3": [800, 600],
+  "3:4": [600, 800],
 };
+
+const ratioOptions = [
+  "1:1",
+  "4:3",
+  "3:4",
+  "16:9",
+  "9:16",
+  "FULL",
+];
+
+function getVideoDimensions(ratio) {
+  if (ratio === "FULL") {
+    const screenRatio =
+      window.innerWidth / window.innerHeight;
+
+    if (screenRatio >= 1) {
+      return [
+        960,
+        Math.max(
+          2,
+          Math.round(960 / screenRatio / 2) * 2
+        ),
+      ];
+    }
+
+    return [
+      Math.max(
+        2,
+        Math.round(960 * screenRatio / 2) * 2
+      ),
+      960,
+    ];
+  }
+
+  return dimensions[ratio] || dimensions["16:9"];
+}
 
 function ShutterVideo({ onBack }) {
   const videoRef = useRef(null);
@@ -156,6 +193,11 @@ function ShutterVideo({ onBack }) {
   const [mirror, setMirror] = useState(true);
   const [ratio, setRatio] = useState("16:9");
 
+  const [fullscreen, setFullscreen] = useState(false);
+
+  const [fullDimensions, setFullDimensions] =
+    useState(() => getVideoDimensions("FULL"));
+
   const [seconds, setSeconds] = useState(0);
   const [videoURL, setVideoURL] = useState("");
   const [videoBlob, setVideoBlob] = useState(null);
@@ -163,6 +205,13 @@ function ShutterVideo({ onBack }) {
 
   const [detectedLight, setDetectedLight] =
     useState("Detecting");
+
+  const [videoWidth, videoHeight] =
+    ratio === "FULL"
+      ? fullDimensions
+      : getVideoDimensions(ratio);
+
+  const videoRatio = videoWidth / videoHeight;
 
   const activeFilter = videoFilters.find(
     (filter) => filter.name === selectedFilter
@@ -172,6 +221,63 @@ function ShutterVideo({ onBack }) {
     motionStyles.find(
       (motion) => motion.name === selectedMotion
     ) || motionStyles[0];
+
+  // ASPECT RATIO
+
+  function changeRatio(nextRatio) {
+    if (
+      recordingRef.current ||
+      startingRef.current ||
+      finishing
+    ) {
+      return;
+    }
+
+    if (nextRatio === "FULL") {
+      setFullDimensions(
+        getVideoDimensions("FULL")
+      );
+    }
+
+    readyRef.current = false;
+    setRatio(nextRatio);
+  }
+
+  // FULL SCREEN
+
+  function toggleFullscreen() {
+    setFullscreen((previous) => !previous);
+  }
+
+  useEffect(() => {
+    if (!fullscreen) return;
+
+    const previousOverflow =
+      document.body.style.overflow;
+
+    document.body.style.overflow = "hidden";
+
+    function handleEscape(event) {
+      if (event.key === "Escape") {
+        setFullscreen(false);
+      }
+    }
+
+    window.addEventListener(
+      "keydown",
+      handleEscape
+    );
+
+    return () => {
+      document.body.style.overflow =
+        previousOverflow;
+
+      window.removeEventListener(
+        "keydown",
+        handleEscape
+      );
+    };
+  }, [fullscreen]);
 
   // LIVE SETTINGS
 
@@ -188,6 +294,8 @@ function ShutterVideo({ onBack }) {
       mirror,
       facingMode,
       ratio,
+      videoWidth,
+      videoHeight,
     };
   }, [
     activeFilter,
@@ -201,6 +309,8 @@ function ShutterVideo({ onBack }) {
     mirror,
     facingMode,
     ratio,
+    videoWidth,
+    videoHeight,
   ]);
 
   // CAMERA CLEANUP
@@ -211,7 +321,9 @@ function ShutterVideo({ onBack }) {
     return () => {
       mountedRef.current = false;
 
-      cancelAnimationFrame(animationRef.current);
+      cancelAnimationFrame(
+        animationRef.current
+      );
 
       const recorder = recorderRef.current;
 
@@ -248,7 +360,8 @@ function ShutterVideo({ onBack }) {
     const timer = setInterval(() => {
       setSeconds(
         Math.floor(
-          (Date.now() - recordingStartRef.current) / 1000
+          (Date.now() -
+            recordingStartRef.current) / 1000
         )
       );
     }, 200);
@@ -277,7 +390,9 @@ function ShutterVideo({ onBack }) {
     setMessage("");
     setDetectedLight("Detecting");
 
-    cancelAnimationFrame(animationRef.current);
+    cancelAnimationFrame(
+      animationRef.current
+    );
 
     streamRef.current
       ?.getTracks()
@@ -317,6 +432,12 @@ function ShutterVideo({ onBack }) {
 
       const video = videoRef.current;
 
+      if (!video) {
+        throw new Error(
+          "Camera preview unavailable."
+        );
+      }
+
       video.srcObject = stream;
 
       await video.play();
@@ -336,7 +457,6 @@ function ShutterVideo({ onBack }) {
       brightnessRef.current = 1;
 
       drawVideo();
-
     } catch (error) {
       console.error(error);
 
@@ -353,7 +473,6 @@ function ShutterVideo({ onBack }) {
           "Unable to start camera. Check camera and microphone permissions."
         );
       }
-
     } finally {
       startingRef.current = false;
 
@@ -380,16 +499,12 @@ function ShutterVideo({ onBack }) {
     const makeCanvas = () =>
       document.createElement("canvas");
 
-    // HELD OUTPUT FRAME
-
     const heldCanvas = makeCanvas();
 
     const heldContext = heldCanvas.getContext(
       "2d",
       { alpha: false }
     );
-
-    // RECENT CAMERA FRAMES
 
     const history = Array.from(
       { length: 6 },
@@ -434,7 +549,10 @@ function ShutterVideo({ onBack }) {
       !grainContext ||
       history.some((frame) => !frame.context)
     ) {
-      setMessage("Canvas processing is unavailable.");
+      setMessage(
+        "Canvas processing is unavailable."
+      );
+
       return;
     }
 
@@ -487,12 +605,17 @@ function ShutterVideo({ onBack }) {
 
       const motion = settings.motion;
 
-      const [width, height] =
-        dimensions[settings.ratio] ||
-        dimensions["16:9"];
+      const width = recordingRef.current
+        ? canvas.width
+        : settings.videoWidth || 960;
+
+      const height = recordingRef.current
+        ? canvas.height
+        : settings.videoHeight || 540;
 
       const key = [
-        settings.ratio,
+        width,
+        height,
         motion.name,
         settings.mirror,
         settings.facingMode,
@@ -756,8 +879,9 @@ function ShutterVideo({ onBack }) {
 
             heldContext.globalAlpha =
               strength *
-              (1 - (age - 1) /
-                (availableFrames + 1)) *
+              (1 -
+                (age - 1) /
+                  (availableFrames + 1)) *
               0.65;
 
             if (
@@ -870,7 +994,7 @@ function ShutterVideo({ onBack }) {
         0
       );
 
-      // MANUAL RECORDING FRAME REQUEST
+      // REQUEST RECORDING FRAME
 
       const recordingTrack =
         recordingStreamRef.current
@@ -893,6 +1017,14 @@ function ShutterVideo({ onBack }) {
   // FLIP CAMERA
 
   function flipCamera() {
+    if (
+      recordingRef.current ||
+      startingRef.current ||
+      finishing
+    ) {
+      return;
+    }
+
     const next =
       facingMode === "user"
         ? "environment"
@@ -908,6 +1040,14 @@ function ShutterVideo({ onBack }) {
   // MICROPHONE
 
   function toggleAudio() {
+    if (
+      recordingRef.current ||
+      startingRef.current ||
+      finishing
+    ) {
+      return;
+    }
+
     const next = !audio;
 
     if (cameraOn) {
@@ -917,9 +1057,7 @@ function ShutterVideo({ onBack }) {
     }
   }
 
-  // ===================================
   // START RECORDING
-  // ===================================
 
   function startRecording() {
     if (
@@ -931,7 +1069,11 @@ function ShutterVideo({ onBack }) {
       return;
     }
 
-    if (!readyRef.current) {
+    if (
+      !readyRef.current ||
+      canvasRef.current?.width !== videoWidth ||
+      canvasRef.current?.height !== videoHeight
+    ) {
       setMessage(
         "Wait for the camera to become ready."
       );
@@ -956,8 +1098,6 @@ function ShutterVideo({ onBack }) {
 
       chunksRef.current = [];
 
-      // RECORD PROCESSED CANVAS
-
       let canvasStream =
         canvasRef.current.captureStream(0);
 
@@ -978,7 +1118,7 @@ function ShutterVideo({ onBack }) {
       recordingStreamRef.current =
         canvasStream;
 
-      // ADD AUDIO
+      // ADD MICROPHONE AUDIO
 
       if (audio && streamRef.current) {
         streamRef.current
@@ -1018,8 +1158,6 @@ function ShutterVideo({ onBack }) {
 
       let failed = false;
 
-      // COLLECT RECORDED DATA
-
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) {
           chunksRef.current.push(event.data);
@@ -1041,8 +1179,7 @@ function ShutterVideo({ onBack }) {
 
         const duration = Math.floor(
           (Date.now() -
-            recordingStartRef.current) /
-            1000
+            recordingStartRef.current) / 1000
         );
 
         canvasStream
@@ -1056,6 +1193,7 @@ function ShutterVideo({ onBack }) {
 
         setRecording(false);
         setFinishing(true);
+        setFullscreen(false);
 
         if (failed || !blob.size) {
           setMessage(
@@ -1093,7 +1231,6 @@ function ShutterVideo({ onBack }) {
               "Your video is saved to Camera Roll!"
             );
           }
-
         } catch (error) {
           console.error(
             "Video saving failed:",
@@ -1105,15 +1242,12 @@ function ShutterVideo({ onBack }) {
               "Video is ready to download, but Camera Roll saving failed."
             );
           }
-
         } finally {
           if (mountedRef.current) {
             setFinishing(false);
           }
         }
       };
-
-      // RECORDING ERROR HANDLING
 
       recorder.onerror = () => {
         failed = true;
@@ -1123,11 +1257,11 @@ function ShutterVideo({ onBack }) {
         }
 
         if (mountedRef.current) {
-          setMessage("Video recording failed.");
+          setMessage(
+            "Video recording failed."
+          );
         }
       };
-
-      // BEGIN RECORDING
 
       recorder.start(250);
 
@@ -1135,7 +1269,6 @@ function ShutterVideo({ onBack }) {
       recordingRef.current = true;
 
       setRecording(true);
-
     } catch (error) {
       console.error(error);
 
@@ -1167,8 +1300,7 @@ function ShutterVideo({ onBack }) {
       setSeconds(
         Math.floor(
           (Date.now() -
-            recordingStartRef.current) /
-            1000
+            recordingStartRef.current) / 1000
         )
       );
 
@@ -1216,12 +1348,15 @@ function ShutterVideo({ onBack }) {
   function stopCamera() {
     if (
       recordingRef.current ||
+      startingRef.current ||
       finishing
     ) {
       return;
     }
 
-    cancelAnimationFrame(animationRef.current);
+    cancelAnimationFrame(
+      animationRef.current
+    );
 
     streamRef.current
       ?.getTracks()
@@ -1235,6 +1370,7 @@ function ShutterVideo({ onBack }) {
     }
 
     setCameraOn(false);
+    setFullscreen(false);
   }
 
   // RESET ADJUSTMENTS
@@ -1349,7 +1485,16 @@ function ShutterVideo({ onBack }) {
 
         <div className="shutter-layout">
 
-          <section className="shutter-camera">
+          <section
+            className={`shutter-camera ${
+              fullscreen
+                ? "shutter-fullscreen"
+                : ""
+            }`}
+            style={{
+              "--video-ratio": videoRatio,
+            }}
+          >
 
             <div className="shutter-camera-top">
 
@@ -1369,66 +1514,224 @@ function ShutterVideo({ onBack }) {
                 {formatTime(seconds)} / DIGITAL
               </span>
 
-            </div>
-
-            {/* VIEWFINDER */}
-
-            <div
-              className="shutter-viewfinder"
-              style={{
-                aspectRatio:
-                  ratio.replace(":", " / "),
-              }}
-            >
-
-              <video
-                ref={videoRef}
-                autoPlay
-                muted
-                playsInline
-                style={{
-                  position: "absolute",
-                  width: "1px",
-                  height: "1px",
-                  opacity: 0,
-                  pointerEvents: "none",
-                }}
-              />
-
-              <canvas
-                ref={canvasRef}
-                style={{
-                  display:
-                    cameraOn
-                      ? "block"
-                      : "none",
-                }}
-              />
-
-              {!cameraOn && (
-
-                <div className="shutter-placeholder">
-
-                  <h2>ROLL CAMERA.</h2>
-
-                  <p>
-                    YOUR LITTLE MOVIE AWAITS
-                  </p>
-
-                  <button
-                    onClick={() => startCamera()}
-                    disabled={starting}
-                  >
-                    {starting
-                      ? "STARTING..."
-                      : "START CAMERA"}
-                  </button>
-
-                </div>
-
+              {fullscreen && (
+                <button
+                  className="shutter-small-button"
+                  onClick={toggleFullscreen}
+                >
+                  × EXIT
+                </button>
               )}
 
             </div>
+
+            {/* CAMERA VIEWFINDER */}
+
+            <div className="shutter-preview-stage">
+
+              <div
+                className="shutter-viewfinder"
+                style={{
+                  aspectRatio: videoRatio,
+                }}
+              >
+
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  muted
+                  playsInline
+                  style={{
+                    position: "absolute",
+                    width: "1px",
+                    height: "1px",
+                    opacity: 0,
+                    pointerEvents: "none",
+                  }}
+                />
+
+                <canvas
+                  ref={canvasRef}
+                  style={{
+                    display: cameraOn
+                      ? "block"
+                      : "none",
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "contain",
+                  }}
+                />
+
+                {!cameraOn && (
+
+                  <div className="shutter-placeholder">
+
+                    <h2>ROLL CAMERA.</h2>
+
+                    <p>
+                      YOUR LITTLE MOVIE AWAITS
+                    </p>
+
+                    <button
+                      onClick={() => startCamera()}
+                      disabled={starting}
+                    >
+                      {starting
+                        ? "STARTING..."
+                        : "START CAMERA"}
+                    </button>
+
+                  </div>
+
+                )}
+
+                {!fullscreen && (
+
+                  <button
+                    className="shutter-expand-button"
+                    onClick={toggleFullscreen}
+                  >
+                    ⛶ FULL SCREEN
+                  </button>
+
+                )}
+
+              </div>
+
+            </div>
+
+            {/* FULL SCREEN QUICK CONTROLS */}
+
+            {fullscreen && (
+
+              <div className="shutter-fullscreen-controls">
+
+                <div className="shutter-fullscreen-selects">
+
+                  <select
+                    value={selectedFilter}
+                    onChange={(event) =>
+                      setSelectedFilter(
+                        event.target.value
+                      )
+                    }
+                    aria-label="Video filter"
+                  >
+
+                    {videoFilters.map((filter) => (
+
+                      <option
+                        key={filter.name}
+                        value={filter.name}
+                      >
+                        {filter.name}
+                      </option>
+
+                    ))}
+
+                  </select>
+
+                  <select
+                    value={selectedMotion}
+                    onChange={(event) =>
+                      setSelectedMotion(
+                        event.target.value
+                      )
+                    }
+                    aria-label="Motion style"
+                  >
+
+                    {motionStyles.map((motion) => (
+
+                      <option
+                        key={motion.name}
+                        value={motion.name}
+                      >
+                        {motion.name} / {motion.fps} FPS
+                      </option>
+
+                    ))}
+
+                  </select>
+
+                </div>
+
+                {/* SIX ASPECT RATIOS */}
+
+                <div className="shutter-fullscreen-ratios">
+
+                  {ratioOptions.map((item) => (
+
+                    <button
+                      key={item}
+                      disabled={
+                        recording ||
+                        starting ||
+                        finishing
+                      }
+                      className={
+                        ratio === item
+                          ? "active"
+                          : ""
+                      }
+                      onClick={() =>
+                        changeRatio(item)
+                      }
+                    >
+                      {item}
+                    </button>
+
+                  ))}
+
+                </div>
+
+                <div className="shutter-fullscreen-selects">
+
+                  <select
+                    value={lightMode}
+                    onChange={(event) =>
+                      setLightMode(
+                        event.target.value
+                      )
+                    }
+                    aria-label="Lighting mode"
+                  >
+                    <option value="auto">
+                      AUTO LIGHT
+                    </option>
+
+                    <option value="daylight">
+                      DAYLIGHT
+                    </option>
+
+                    <option value="night">
+                      LOW LIGHT
+                    </option>
+                  </select>
+
+                  <select
+                    value={mirror ? "on" : "off"}
+                    onChange={(event) =>
+                      setMirror(
+                        event.target.value === "on"
+                      )
+                    }
+                    aria-label="Mirror camera"
+                  >
+                    <option value="on">
+                      MIRROR ON
+                    </option>
+
+                    <option value="off">
+                      MIRROR OFF
+                    </option>
+                  </select>
+
+                </div>
+
+              </div>
+
+            )}
 
             <div className="shutter-camera-bottom">
 
@@ -1850,10 +2153,11 @@ function ShutterVideo({ onBack }) {
                 value={ratio}
                 disabled={
                   recording ||
+                  starting ||
                   finishing
                 }
                 onChange={(event) =>
-                  setRatio(event.target.value)
+                  changeRatio(event.target.value)
                 }
               >
 
@@ -1871,6 +2175,14 @@ function ShutterVideo({ onBack }) {
 
                 <option value="4:3">
                   Vintage 4:3
+                </option>
+
+                <option value="3:4">
+                  Portrait 3:4
+                </option>
+
+                <option value="FULL">
+                  Full Screen
                 </option>
 
               </select>
@@ -1898,6 +2210,7 @@ function ShutterVideo({ onBack }) {
                 onClick={stopCamera}
                 disabled={
                   recording ||
+                  starting ||
                   finishing
                 }
               >
