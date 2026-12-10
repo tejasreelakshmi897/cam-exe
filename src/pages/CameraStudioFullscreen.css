@@ -172,3 +172,174 @@
     font-size: 12px;
   }
 }
+/* CAM.exe MEMORIES EXPERIENCE */
+
+.studio-actions .studio-memory-thumbnail,
+.studio-fullscreen-actions .studio-memory-thumbnail {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  min-width: 54px;
+  padding: 0;
+  border: 2px solid #dfb5a5;
+  border-radius: 12px;
+  background: #302b28;
+  color: #dfb5a5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.studio-memory-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 9px;
+}
+
+.studio-memory-thumbnail small {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  background: #dfb5a5;
+  color: #24211f;
+  border-radius: 20px;
+  padding: 3px 6px;
+  font-size: 10px;
+}
+
+/* MEMORIES GALLERY */
+
+.cam-quick-gallery {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  background: #191817;
+  color: #e9d8c7;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: max(14px, env(safe-area-inset-top))
+    14px max(14px, env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  font-family: inherit;
+  overflow: hidden;
+}
+
+.cam-quick-gallery header,
+.cam-memory-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.cam-quick-gallery button {
+  background: #302b28;
+  color: #e9d8c7;
+  border: 1px solid #66544c;
+  border-radius: 8px;
+  padding: 10px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.cam-quick-gallery button:disabled {
+  opacity: 0.35;
+}
+
+.cam-quick-gallery p {
+  text-align: center;
+  margin: 0;
+}
+
+/* SCROLLABLE PHOTO GRID */
+
+.cam-memory-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cam-memory-scroll h3 {
+  font-size: 12px;
+  letter-spacing: 2px;
+  margin: 18px 0 10px;
+}
+
+.cam-memory-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cam-memory-grid button,
+.cam-memory-filmstrip button {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border: 0;
+}
+
+.cam-memory-grid img,
+.cam-memory-filmstrip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cam-memory-grid small {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  color: #fff;
+  text-shadow: 0 1px 4px #000;
+}
+
+/* FULLSCREEN PHOTO VIEWER */
+
+.cam-memory-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: pan-y;
+}
+
+.cam-memory-view img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* SCROLLABLE THUMBNAIL FILMSTRIP */
+
+.cam-memory-filmstrip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  flex-shrink: 0;
+  padding: 4px;
+}
+
+.cam-memory-filmstrip button {
+  flex: 0 0 58px;
+}
+
+.cam-memory-filmstrip button.active {
+  outline: 2px solid #dfb5a5;
+}
+
+/* PHOTO ACTIONS */
+
+.cam-memory-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+}

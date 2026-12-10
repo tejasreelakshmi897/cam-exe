@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { filters } from "../data/filters";
-import { saveMemory } from "../utils/memoryStorage";
+import {
+  saveMemory,
+  getMemories,
+  deleteMemory,
+  updateMemory,
+} from "../utils/memoryStorage";
 import { enhanceImage } from "../utils/imageProcessor";
 import "./CameraStudio.css";
 import "./CameraStudioFullscreen.css";
@@ -77,6 +82,15 @@ function CameraStudio({ onBack }) {
   const [screenRatio, setScreenRatio] = useState(getScreenRatio);
 
   const [capturedPhoto, setCapturedPhoto] = useState(null);
+  const [latestPhoto, setLatestPhoto] = useState(null);
+  const [memoriesOpen, setMemoriesOpen] = useState(false);
+  const [memories, setMemories] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [galleryError, setGalleryError] = useState("");
+  const [galleryLoading, setGalleryLoading] = useState(false);
+  const swipeRef = useRef(null);
+  const gallerySwipeRef = useRef(null);
+const [sessionCount, setSessionCount] = useState(0);
   const [countdown, setCountdown] = useState(null);
   const [capturing, setCapturing] = useState(false);
   const [flashActive, setFlashActive] = useState(false);
@@ -154,7 +168,7 @@ function CameraStudio({ onBack }) {
   // FULL SCREEN SCROLL LOCK
 
   useEffect(() => {
-    if (!fullscreen) return;
+    if (!fullscreen && !memoriesOpen) return;
 
     const previousOverflow = document.body.style.overflow;
 
@@ -162,7 +176,8 @@ function CameraStudio({ onBack }) {
 
     function handleKeyDown(event) {
       if (event.key === "Escape") {
-        setFullscreen(false);
+        if (memoriesOpen) setMemoriesOpen(false);
+        else setFullscreen(false);
       }
     }
 
@@ -172,7 +187,7 @@ function CameraStudio({ onBack }) {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [fullscreen]);
+  }, [fullscreen, memoriesOpen]);
 
   // CAMERA STREAM
 
@@ -745,23 +760,62 @@ filterCanvas.height = 0;
           180
         );
       }
+      // CONTINUOUS CAPTURE
 
-      setCapturedPhoto(
-        canvas.toDataURL("image/png")
-      );
+const finalPhoto = canvas.toDataURL("image/png");
 
-      setPhotoDate(
-        new Date().toLocaleDateString("en-GB")
-      );
+if (finalPhoto === "data:,") {
+  throw new Error("Unable to encode photo.");
+}
 
-      setMessage(
-        `Captured in ${canvas.width} × ${canvas.height} pixels!`
-      );
 
-      // RETURN TO PHOTO REVIEW
 
-      setFullscreen(false);
-    } catch (error) {
+setPhotoDate(
+  new Date().toLocaleDateString("en-GB")
+);
+
+// Keep existing Polaroid editing workflow
+
+if (mode === "polaroid") {
+  setCapturedPhoto(finalPhoto);
+  setFullscreen(false);
+
+  setMessage("Your Polaroid is ready to personalize!");
+
+} else {
+  // Stay inside the live camera
+
+  setCapturedPhoto(null);
+
+  try {
+    await saveMemory(
+      finalPhoto,
+      "photo",
+      "A little moment in time"
+    );
+
+    setLatestPhoto(finalPhoto);
+    setSessionCount((previous) => previous + 1);
+
+    setMessage("♡ Saved to Memories");
+
+  } catch (error) {
+    console.error(error);
+
+    // Preserve the photo for manual download
+    // if automatic saving fails.
+
+    setCapturedPhoto(finalPhoto);
+    setFullscreen(false);
+
+    setMessage(
+      "Automatic saving failed. Please download your photo."
+    );
+  }
+}
+
+      
+}catch (error) {
       console.error(error);
       setMessage("Unable to capture photo.");
     } finally {
@@ -990,6 +1044,89 @@ filterCanvas.height = 0;
     onBack();
   }
 
+  // QUICK MEMORIES GALLERY
+  useEffect(() => {
+    let alive = true;
+    getMemories().then(items => {
+      if (alive) setLatestPhoto(items.find(item => item.type !== "video" && item.image)?.image || null);
+    }).catch(console.error);
+    return () => { alive = false; };
+  }, []);
+
+  async function openMemories() {
+    if (capturingRef.current) return;
+    setActiveId(null);
+    setGalleryError("");
+    setGalleryLoading(true);
+    setMemoriesOpen(true);
+    try {
+      const items = await getMemories();
+      setMemories(items.filter(item => item.type !== "video" && item.image));
+    } catch (error) {
+      setGalleryError("Unable to load memories.");
+    } finally {
+      setGalleryLoading(false);
+    }
+  }
+
+  const activeIndex = memories.findIndex(item => item.id === activeId);
+  const activeMemory = memories[activeIndex];
+  function moveMemory(step) {
+    const next = memories[activeIndex + step];
+    if (next) setActiveId(next.id);
+  }
+  function downloadMemory(item) {
+    const link = document.createElement("a");
+    link.href = item.image;
+    link.download = `CAMexe-${item.type}-${item.id}.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+  async function favoriteMemory(item) {
+    try {
+      const updated = { ...item, favorite: !item.favorite };
+      await updateMemory(updated);
+      setMemories(previous => previous.map(m => m.id === item.id ? updated : m));
+    } catch { setGalleryError("Unable to update favorite."); }
+  }
+  async function removeMemory(item) {
+    if (!window.confirm("Delete this memory permanently?")) return;
+    try {
+      await deleteMemory(item.id);
+      const remaining = memories.filter(m => m.id !== item.id);
+      setMemories(remaining);
+      setLatestPhoto(remaining[0]?.image || null);
+      setActiveId(null);
+    } catch { setGalleryError("Unable to delete memory."); }
+  }
+  function renderMemoryButton() {
+    return <button type="button" className="studio-memory-thumbnail" onClick={openMemories} disabled={capturing} aria-label="Open memories">
+      {latestPhoto ? <img src={latestPhoto} alt="Latest capture" /> : <span>▧</span>}
+      {sessionCount > 0 && <small>{sessionCount}</small>}
+    </button>;
+  }
+  function renderMemories() {
+    const groups = new Map();
+    for (const item of memories) {
+      const date = new Date(item.createdAt).toLocaleDateString();
+      if (!groups.has(date)) groups.set(date, []);
+      groups.get(date).push(item);
+    }
+    return <section className="cam-quick-gallery" role="dialog" aria-modal="true" aria-label="Memories">
+      <header><button onClick={() => activeMemory ? setActiveId(null) : setMemoriesOpen(false)}>← BACK</button><strong>YOUR MEMORIES.</strong><button onClick={() => setMemoriesOpen(false)}>×</button></header>
+      {galleryError && <p role="alert">{galleryError}</p>}
+      {galleryLoading ? <p>LOADING MEMORIES...</p> : activeMemory ? <>
+        <p>{activeIndex + 1} / {memories.length}</p>
+        <div className="cam-memory-view" onTouchStart={e => { gallerySwipeRef.current = e.touches.length === 1 ? e.touches[0].clientX : null; }} onTouchEnd={e => { const x = gallerySwipeRef.current; gallerySwipeRef.current = null; if (x === null) return; const dx = e.changedTouches[0].clientX - x; if (Math.abs(dx) > 45) moveMemory(dx < 0 ? 1 : -1); }}>
+          <img src={activeMemory.image} alt="Saved memory" />
+        </div>
+        <div className="cam-memory-filmstrip">{memories.map(item => <button key={item.id} className={item.id === activeId ? "active" : ""} onClick={() => setActiveId(item.id)}><img loading="lazy" src={item.image} alt="Memory thumbnail" /></button>)}</div>
+        <div className="cam-memory-actions"><button disabled={activeIndex === 0} onClick={() => moveMemory(-1)}>‹</button><button onClick={() => downloadMemory(activeMemory)}>DOWNLOAD</button><button onClick={() => favoriteMemory(activeMemory)}>{activeMemory.favorite ? "♥" : "♡"}</button><button onClick={() => removeMemory(activeMemory)}>DELETE</button><button disabled={activeIndex === memories.length - 1} onClick={() => moveMemory(1)}>›</button></div>
+      </> : <div className="cam-memory-scroll">{!memories.length && <p>YOUR NEXT MEMORY AWAITS.</p>}{Array.from(groups, ([date, items]) => <section key={date}><h3>{date}</h3><div className="cam-memory-grid">{items.map(item => <button key={item.id} onClick={() => setActiveId(item.id)}><img loading="lazy" src={item.image} alt={item.caption || "Memory"} />{item.favorite && <small>♥</small>}</button>)}</div></section>)}</div>}
+    </section>;
+  }
+
   // SHARED CAMERA VIEWFINDER
 
   function renderViewfinder() {
@@ -1133,7 +1270,7 @@ filterCanvas.height = 0;
 
           {/* LARGE CAMERA PREVIEW */}
 
-          <div className="studio-fullscreen-preview">
+          <div className="studio-fullscreen-preview" onTouchStart={e => { swipeRef.current = e.touches.length === 1 ? e.touches[0].clientY : null; }} onTouchEnd={e => { const y = swipeRef.current; swipeRef.current = null; if (y !== null && y - e.changedTouches[0].clientY > 65) openMemories(); }}>
             {renderViewfinder()}
           </div>
 
@@ -1272,11 +1409,7 @@ filterCanvas.height = 0;
 
             <div className="studio-fullscreen-actions">
 
-              <button
-                onClick={exitFullscreen}
-              >
-                MINIMIZE
-              </button>
+              {renderMemoryButton()}
 
               <button
                 className="studio-fullscreen-shutter"
@@ -1437,6 +1570,7 @@ filterCanvas.height = 0;
             {/* CAMERA ACTIONS */}
 
             <div className="studio-actions">
+              {renderMemoryButton()}
 
               <button
                 className="studio-small-button"
@@ -1992,6 +2126,7 @@ filterCanvas.height = 0;
 
       )}
 
+      {memoriesOpen && renderMemories()}
       {/* HIDDEN CAPTURE CANVAS */}
 
       <canvas
