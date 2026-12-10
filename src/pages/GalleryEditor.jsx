@@ -1,7 +1,8 @@
 
-import { saveMemory } from "../utils/memoryStorage";
 import { useRef, useState } from "react";
 import { filters } from "../data/filters";
+import { saveMemory } from "../utils/memoryStorage";
+import { enhanceImage } from "../utils/imageProcessor";
 import "./GalleryEditor.css";
 
 const frames = {
@@ -29,18 +30,27 @@ function GalleryEditor({ onBack }) {
   const [photo, setPhoto] = useState(null);
   const [mode, setMode] = useState("photo");
 
-  const [selectedFilter, setSelectedFilter] = useState("None");
+  const [selectedFilter, setSelectedFilter] =
+    useState("None");
+
   const [brightness, setBrightness] = useState(100);
   const [contrast, setContrast] = useState(100);
   const [saturation, setSaturation] = useState(100);
 
-  const [selectedFrame, setSelectedFrame] = useState("classic");
-  const [caption, setCaption] = useState("a little moment in time");
+  const [selectedFrame, setSelectedFrame] =
+    useState("classic");
+
+  const [caption, setCaption] =
+    useState("a little moment in time");
+
   const [showDate, setShowDate] = useState(true);
+
   const [photoDate, setPhotoDate] = useState(
     new Date().toISOString().slice(0, 10)
   );
+
   const [error, setError] = useState("");
+  const [processing, setProcessing] = useState(false);
 
   const activeFilter = filters.find(
     (filter) => filter.name === selectedFilter
@@ -51,12 +61,15 @@ function GalleryEditor({ onBack }) {
     brightness(${brightness}%)
     contrast(${contrast}%)
     saturate(${saturation}%)
-  `;
+  `.trim();
 
   const frame = frames[selectedFrame];
 
+  // UPLOAD PHOTO
+
   function uploadPhoto(event) {
     const file = event.target.files?.[0];
+
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
@@ -81,6 +94,8 @@ function GalleryEditor({ onBack }) {
     event.target.value = "";
   }
 
+  // RESET FILTERS
+
   function resetFilters() {
     setSelectedFilter("None");
     setBrightness(100);
@@ -88,67 +103,116 @@ function GalleryEditor({ onBack }) {
     setSaturation(100);
   }
 
-  function drawCover(context, image, x, y, width, height) {
-    const scale = Math.max(
-      width / image.naturalWidth,
-      height / image.naturalHeight
-    );
-
-    const sourceWidth = width / scale;
-    const sourceHeight = height / scale;
-
-    const sourceX = (image.naturalWidth - sourceWidth) / 2;
-    const sourceY = (image.naturalHeight - sourceHeight) / 2;
-
-    context.drawImage(
-      image,
-      sourceX,
-      sourceY,
-      sourceWidth,
-      sourceHeight,
-      x,
-      y,
-      width,
-      height
-    );
-  }
+  // HIGH QUALITY PHOTO EXPORT
 
   function downloadPhoto() {
-    if (!photo) return;
+    if (!photo || processing) return;
 
     setError("");
+    setProcessing(true);
 
     const image = new Image();
 
-   image.onload = async () => {
+    image.onload = async () => {
+      let sourceCanvas = null;
+
       try {
+        // Allow processing status to appear
+
+        await new Promise((resolve) =>
+          setTimeout(resolve, 50)
+        );
+
         const canvas = canvasRef.current;
+
+        if (!canvas) {
+          throw new Error("Canvas not available.");
+        }
+
         const context = canvas.getContext("2d");
 
         if (!context) {
-          setError("Could not prepare the image.");
-          return;
+          throw new Error("Could not prepare image.");
         }
+
+        // 01 — ORIGINAL RESOLUTION
+
+        sourceCanvas = document.createElement("canvas");
+
+        sourceCanvas.width = image.naturalWidth;
+        sourceCanvas.height = image.naturalHeight;
+
+        const sourceContext = sourceCanvas.getContext(
+          "2d",
+          { willReadFrequently: true }
+        );
+
+        if (!sourceContext) {
+          throw new Error("Could not process image.");
+        }
+
+        sourceContext.imageSmoothingEnabled = true;
+        sourceContext.imageSmoothingQuality = "high";
+
+        sourceContext.drawImage(image, 0, 0);
+
+        // 02 — IMAGE ENHANCEMENT
+
+        enhanceImage(sourceCanvas, {
+          noiseReduction: 0.15,
+          sharpness: 0.18,
+          lighting: 0.08,
+        });
+
+        // 03 — NORMAL PHOTO
 
         if (mode === "photo") {
           canvas.width = image.naturalWidth;
           canvas.height = image.naturalHeight;
 
+          context.imageSmoothingEnabled = true;
+          context.imageSmoothingQuality = "high";
+
           context.filter = filterEffect;
-          context.drawImage(image, 0, 0);
+
+          context.drawImage(sourceCanvas, 0, 0);
+
           context.filter = "none";
         } else {
-          const width = 900;
-          const padding = 65;
-          const imageSize = width - padding * 2;
-          const imageTop = 65;
-          const bottomSpace = 235;
+          // 04 — HIGH RESOLUTION POLAROID
+
+          const originalSize = Math.min(
+            image.naturalWidth,
+            image.naturalHeight
+          );
+
+          const imageSize = Math.min(
+            originalSize,
+            3000
+          );
+
+          const scale = imageSize / 770;
+
+          const padding = Math.round(65 * scale);
+          const width = imageSize + padding * 2;
+          const imageTop = padding;
+
+          const bottomSpace = Math.round(
+            235 * scale
+          );
 
           canvas.width = width;
+
           canvas.height =
             imageTop + imageSize + bottomSpace;
 
+          context.imageSmoothingEnabled = true;
+          context.imageSmoothingQuality = "high";
+
+          // FRAME BACKGROUND
+
           context.fillStyle = frame.background;
+
           context.fillRect(
             0,
             0,
@@ -156,11 +220,27 @@ function GalleryEditor({ onBack }) {
             canvas.height
           );
 
+          // CENTER CROP WITHOUT STRETCHING
+
+          const sourceSize = Math.min(
+            sourceCanvas.width,
+            sourceCanvas.height
+          );
+
+          const sourceX =
+            (sourceCanvas.width - sourceSize) / 2;
+
+          const sourceY =
+            (sourceCanvas.height - sourceSize) / 2;
+
           context.filter = filterEffect;
 
-          drawCover(
-            context,
-            image,
+          context.drawImage(
+            sourceCanvas,
+            sourceX,
+            sourceY,
+            sourceSize,
+            sourceSize,
             padding,
             imageTop,
             imageSize,
@@ -169,28 +249,35 @@ function GalleryEditor({ onBack }) {
 
           context.filter = "none";
 
+          // 05 — POLAROID CAPTION
+
           context.fillStyle = frame.text;
           context.textAlign = "center";
 
           const captionText = caption.trim();
 
           if (captionText) {
-            context.font = "italic 38px Georgia";
+            context.font =
+              `italic ${38 * scale}px Georgia`;
 
-            const maxWidth = width - 120;
+            const maxWidth = width - 120 * scale;
 
             let displayedCaption = captionText;
 
-            while (
-              displayedCaption.length > 1 &&
-              context.measureText(displayedCaption).width >
-                maxWidth
+            if (
+              context.measureText(displayedCaption)
+                .width > maxWidth
             ) {
-              displayedCaption =
-                displayedCaption.slice(0, -1);
-            }
+              while (
+                displayedCaption.length > 1 &&
+                context.measureText(
+                  displayedCaption + "…"
+                ).width > maxWidth
+              ) {
+                displayedCaption =
+                  displayedCaption.slice(0, -1);
+              }
 
-            if (displayedCaption !== captionText) {
               displayedCaption =
                 displayedCaption.trimEnd() + "…";
             }
@@ -198,22 +285,44 @@ function GalleryEditor({ onBack }) {
             context.fillText(
               displayedCaption,
               width / 2,
-              imageTop + imageSize + 90
+              imageTop + imageSize + 90 * scale
             );
           }
 
+          // 06 — POLAROID DATE
+
           if (showDate && photoDate) {
-            context.font = "22px monospace";
+            context.font =
+              `${22 * scale}px monospace`;
+
             context.globalAlpha = 0.7;
 
             context.fillText(
               photoDate,
               width / 2,
-              imageTop + imageSize + 145
+              imageTop + imageSize + 145 * scale
             );
 
             context.globalAlpha = 1;
           }
+        }
+
+        // RELEASE TEMPORARY CANVAS
+
+        sourceCanvas.width = 0;
+        sourceCanvas.height = 0;
+        sourceCanvas = null;
+
+        // 07 — LOSSLESS PNG EXPORT
+
+        const finalImage = canvas.toDataURL(
+          "image/png"
+        );
+
+        if (finalImage === "data:,") {
+          throw new Error(
+            "Image exceeds canvas limits."
+          );
         }
 
         const link = document.createElement("a");
@@ -223,38 +332,66 @@ function GalleryEditor({ onBack }) {
             ? `CAMexe-Polaroid-${Date.now()}.png`
             : `CAMexe-Edited-${Date.now()}.png`;
 
-        const finalImage = canvas.toDataURL("image/png");
+        link.href = finalImage;
 
-link.href = finalImage;
-link.click();
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
 
-try {
-  await saveMemory(
-    finalImage,
-    mode === "polaroid" ? "polaroid" : "photo",
-    mode === "polaroid" ? caption : "Edited memory"
-  );
-} catch (err) {
-  console.error(err);
-  setError("Image downloaded, but could not save to Camera Roll.");
-}
+        // 08 — SAVE TO CAMERA ROLL
+
+        try {
+          await saveMemory(
+            finalImage,
+            mode === "polaroid"
+              ? "polaroid"
+              : "photo",
+            mode === "polaroid"
+              ? caption
+              : "Edited memory"
+          );
+        } catch (err) {
+          console.error(err);
+
+          setError(
+            "Image downloaded, but could not save to Camera Roll."
+          );
+        }
       } catch (err) {
         console.error(err);
-        setError("Could not export the image.");
+
+        setError(
+          "Could not export the image. Try a smaller photo."
+        );
+      } finally {
+        if (sourceCanvas) {
+          sourceCanvas.width = 0;
+          sourceCanvas.height = 0;
+        }
+
+        setProcessing(false);
       }
     };
 
     image.onerror = () => {
-      setError("Could not load the image for download.");
+      setError(
+        "Could not load the image for download."
+      );
+
+      setProcessing(false);
     };
 
     image.src = photo;
   }
 
+  // GALLERY EDITOR INTERFACE
+
   return (
     <div className="gallery-page">
       <header className="gallery-header">
-        <button onClick={onBack}>← BACK</button>
+        <button onClick={onBack}>
+          ← BACK
+        </button>
 
         <h2>
           CAM<span>.exe</span> / GALLERY
@@ -270,35 +407,51 @@ try {
           <h1>YOUR PHOTOS, REIMAGINED.</h1>
 
           <p>
-            Old memories. New feelings. Your favorite filters.
+            Old memories. New feelings.
+            Your favorite filters.
           </p>
         </div>
 
+        {/* PHOTO / POLAROID MODE */}
+
         <div className="gallery-mode-switch">
           <button
-            className={mode === "photo" ? "active" : ""}
+            className={
+              mode === "photo" ? "active" : ""
+            }
             onClick={() => setMode("photo")}
+            disabled={processing}
           >
             PHOTO
           </button>
 
           <button
-            className={mode === "polaroid" ? "active" : ""}
+            className={
+              mode === "polaroid" ? "active" : ""
+            }
             onClick={() => setMode("polaroid")}
+            disabled={processing}
           >
             POLAROID
           </button>
         </div>
 
         <div className="gallery-workspace">
+
+          {/* PREVIEW PANEL */}
+
           <section className="gallery-preview-panel">
             {!photo ? (
               <div className="gallery-upload">
-                <span className="gallery-upload-icon">+</span>
+                <span className="gallery-upload-icon">
+                  +
+                </span>
 
                 <h2>DROP A MEMORY HERE.</h2>
 
-                <p>Upload a photo to start editing.</p>
+                <p>
+                  Upload a photo to start editing.
+                </p>
 
                 <button
                   onClick={() =>
@@ -313,7 +466,9 @@ try {
                 <img
                   src={photo}
                   alt="Photo being edited"
-                  style={{ filter: filterEffect }}
+                  style={{
+                    filter: filterEffect,
+                  }}
                 />
               </div>
             ) : (
@@ -329,7 +484,9 @@ try {
                     <img
                       src={photo}
                       alt="Polaroid preview"
-                      style={{ filter: filterEffect }}
+                      style={{
+                        filter: filterEffect,
+                      }}
                     />
                   </div>
 
@@ -346,19 +503,29 @@ try {
               </div>
             )}
 
+            {/* FILE INPUT */}
+
             <input
               ref={fileInputRef}
               type="file"
               accept="image/*"
               onChange={uploadPhoto}
+              disabled={processing}
               hidden
             />
 
+            {/* ERROR MESSAGE */}
+
             {error && (
-              <p className="gallery-error" role="alert">
+              <p
+                className="gallery-error"
+                role="alert"
+              >
                 {error}
               </p>
             )}
+
+            {/* PHOTO ACTIONS */}
 
             {photo && (
               <div className="gallery-photo-actions">
@@ -366,12 +533,18 @@ try {
                   onClick={() =>
                     fileInputRef.current?.click()
                   }
+                  disabled={processing}
                 >
                   CHANGE PHOTO
                 </button>
 
-                <button onClick={downloadPhoto}>
-                  {mode === "polaroid"
+                <button
+                  onClick={downloadPhoto}
+                  disabled={processing}
+                >
+                  {processing
+                    ? "ENHANCING PHOTO..."
+                    : mode === "polaroid"
                     ? "SAVE POLAROID"
                     : "SAVE PHOTO"}
                 </button>
@@ -379,12 +552,16 @@ try {
             )}
           </section>
 
+          {/* EDITING CONTROLS */}
+
           <aside className="gallery-controls">
             <p className="gallery-eyebrow">
               YOUR EDITING DESK
             </p>
 
             <h2>MAKE IT A MEMORY.</h2>
+
+            {/* FILTER SELECTION */}
 
             <div className="gallery-control-section">
               <h3>01 / CHOOSE A FILTER</h3>
@@ -421,6 +598,8 @@ try {
               </div>
             </div>
 
+            {/* BRIGHTNESS CONTRAST SATURATION */}
+
             <div className="gallery-control-section">
               <h3>02 / FINE TUNE</h3>
 
@@ -455,12 +634,16 @@ try {
                     max="200"
                     value={value}
                     onChange={(event) =>
-                      setter(Number(event.target.value))
+                      setter(
+                        Number(event.target.value)
+                      )
                     }
                   />
                 </label>
               ))}
             </div>
+
+            {/* POLAROID SETTINGS */}
 
             {mode === "polaroid" && (
               <div className="gallery-control-section">
@@ -498,6 +681,8 @@ try {
                   )}
                 </div>
 
+                {/* CAPTION */}
+
                 <label className="gallery-text-field">
                   YOUR CAPTION
 
@@ -511,6 +696,8 @@ try {
                     placeholder="write a little memory..."
                   />
                 </label>
+
+                {/* DATE */}
 
                 <label className="gallery-text-field">
                   PHOTO DATE
@@ -529,7 +716,9 @@ try {
                     type="checkbox"
                     checked={showDate}
                     onChange={(event) =>
-                      setShowDate(event.target.checked)
+                      setShowDate(
+                        event.target.checked
+                      )
                     }
                   />
 
@@ -537,6 +726,8 @@ try {
                 </label>
               </div>
             )}
+
+            {/* RESET BUTTON */}
 
             <button
               className="gallery-reset"

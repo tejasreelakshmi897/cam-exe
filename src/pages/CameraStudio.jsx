@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { filters } from "../data/filters";
 import { saveMemory } from "../utils/memoryStorage";
+import { enhanceImage } from "../utils/imageProcessor";
 import "./CameraStudio.css";
 import "./CameraStudioFullscreen.css";
 
@@ -194,6 +195,8 @@ function CameraStudio({ onBack }) {
             audio: false,
             video: {
               facingMode: { ideal: facingMode },
+              width: { ideal: 3840 },
+              height: { ideal: 2160 },
             },
           });
 
@@ -204,6 +207,17 @@ function CameraStudio({ onBack }) {
 
         currentStream = stream;
         streamRef.current = stream;
+        const cameraSettings = stream.getVideoTracks()[0].getSettings();
+
+console.log("CAM.exe Camera Quality:", {
+  width: cameraSettings.width,
+  height: cameraSettings.height,
+  frameRate: cameraSettings.frameRate,
+  megapixels: (
+    (cameraSettings.width * cameraSettings.height) /
+    1000000
+  ).toFixed(2),
+});
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -447,7 +461,7 @@ function CameraStudio({ onBack }) {
 
   // CAPTURE PHOTO
 
-  function capturePhoto() {
+  async function capturePhoto() {
     const video = videoRef.current;
     const canvas = canvasRef.current;
 
@@ -458,15 +472,36 @@ function CameraStudio({ onBack }) {
       return;
     }
 
+    let still = null;
+    const track = streamRef.current?.getVideoTracks()[0];
     try {
+      if (track && typeof window.ImageCapture === "function") {
+        try {
+          const camera = new window.ImageCapture(track);
+          const caps = await camera.getPhotoCapabilities().catch(() => null);
+          const options = {};
+          if (caps?.imageWidth?.max) options.imageWidth = caps.imageWidth.max;
+          if (caps?.imageHeight?.max) options.imageHeight = caps.imageHeight.max;
+          const blob = await camera.takePhoto(options);
+          still = await createImageBitmap(blob);
+          if (still.width * still.height < video.videoWidth * video.videoHeight) {
+            still.close();
+            still = null;
+          }
+        } catch (error) {
+          console.warn("Still capture unavailable; using video frame", error);
+        }
+      }
+      if (!track || track !== streamRef.current?.getVideoTracks()[0] || track.readyState !== "live" || !capturingRef.current) return;
+      const source = still || video;
       const context = canvas.getContext("2d");
 
       if (!context) {
         throw new Error("Canvas unavailable.");
       }
 
-      const sourceWidth = video.videoWidth;
-      const sourceHeight = video.videoHeight;
+      const sourceWidth = still ? still.width : video.videoWidth;
+      const sourceHeight = still ? still.height : video.videoHeight;
 
       const ratio = currentRatio;
 
@@ -485,6 +520,8 @@ function CameraStudio({ onBack }) {
       canvas.width = Math.round(cropWidth);
       canvas.height = Math.round(cropHeight);
 
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = "high";
       context.save();
 
       // MIRROR MODE
@@ -497,10 +534,10 @@ function CameraStudio({ onBack }) {
         context.scale(-1, 1);
       }
 
-      context.filter = videoEffect;
+      context.filter = "none";
 
       context.drawImage(
-        video,
+        source,
         cropX,
         cropY,
         cropWidth,
@@ -512,7 +549,44 @@ function CameraStudio({ onBack }) {
       );
 
       context.restore();
-      context.filter = "none";
+context.filter = "none";
+
+// HIGH-QUALITY IMAGE ENHANCEMENT
+
+enhanceImage(canvas, {
+  noiseReduction: 0.20,
+  sharpness: 0.18,
+  lighting: 0.10,
+});
+
+// APPLY SELECTED FILTER
+
+const filterCanvas = document.createElement("canvas");
+
+filterCanvas.width = canvas.width;
+filterCanvas.height = canvas.height;
+
+const filterContext = filterCanvas.getContext("2d");
+
+filterContext.drawImage(canvas, 0, 0);
+
+context.clearRect(0, 0, canvas.width, canvas.height);
+
+context.save();
+
+context.imageSmoothingEnabled = true;
+context.imageSmoothingQuality = "high";
+
+context.filter = videoEffect;
+
+context.drawImage(filterCanvas, 0, 0);
+
+context.restore();
+context.filter = "none";
+
+// Release temporary canvas memory
+filterCanvas.width = 0;
+filterCanvas.height = 0;
 
       // CREAMY GOLDEN BLOOM
 
@@ -681,7 +755,7 @@ function CameraStudio({ onBack }) {
       );
 
       setMessage(
-        "Your moment has been captured!"
+        `Captured in ${canvas.width} × ${canvas.height} pixels!`
       );
 
       // RETURN TO PHOTO REVIEW
@@ -691,6 +765,7 @@ function CameraStudio({ onBack }) {
       console.error(error);
       setMessage("Unable to capture photo.");
     } finally {
+      still?.close();
       capturingRef.current = false;
       setCapturing(false);
     }
@@ -751,8 +826,9 @@ function CameraStudio({ onBack }) {
         throw new Error("Canvas unavailable.");
       }
 
-      const width = 900;
-      const padding = 65;
+      const scale = Math.max(1, image.naturalWidth / 770);
+      const width = Math.round(900 * scale);
+      const padding = Math.round(65 * scale);
 
       const photoWidth = width - padding * 2;
 
@@ -760,7 +836,7 @@ function CameraStudio({ onBack }) {
         photoWidth * (image.height / image.width)
       );
 
-      const bottomSpace = 200;
+      const bottomSpace = Math.round(200 * scale);
 
       canvas.width = width;
 
@@ -802,13 +878,13 @@ function CameraStudio({ onBack }) {
 
       // DRAW CAPTION
 
-      context.font = "italic 38px Georgia";
+      context.font = `italic ${38 * scale}px Georgia`;
 
       const captionText =
         caption.trim().slice(0, 80);
 
       if (captionText) {
-        const maxTextWidth = width - 110;
+        const maxTextWidth = width - 110 * scale;
 
         const words = captionText.split(/\s+/);
 
@@ -843,7 +919,7 @@ function CameraStudio({ onBack }) {
           context.fillText(
             text,
             width / 2,
-            padding + photoHeight + 62 + index * 43,
+            padding + photoHeight + (62 + index * 43) * scale,
             maxTextWidth
           );
         });
@@ -852,15 +928,15 @@ function CameraStudio({ onBack }) {
       // DRAW DATE
 
       if (showDate && photoDate.trim()) {
-        context.font = "24px monospace";
+        context.font = `${24 * scale}px monospace`;
 
         context.globalAlpha = 0.7;
 
         context.fillText(
           photoDate.trim(),
           width / 2,
-          canvas.height - 43,
-          width - 100
+          canvas.height - 43 * scale,
+          width - 100 * scale
         );
 
         context.globalAlpha = 1;
