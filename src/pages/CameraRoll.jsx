@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import JSZip from "jszip";
+import GalleryEditor from "./GalleryEditor";
 
 import {
   getMemories,
@@ -17,6 +18,8 @@ const categories = [
   { name: "STRIPS", value: "strip" },
   { name: "FAVORITES", value: "favorites" },
 ];
+
+// DATE HELPERS
 
 function formatDate(date) {
   return new Date(date).toLocaleDateString("en-GB", {
@@ -560,7 +563,9 @@ function ZoomableImage({ memory, onSwipe }) {
   );
 }
 
+// =====================================
 // MAIN CAMERA ROLL
+// =====================================
 
 function CameraRoll({
   onBack,
@@ -575,6 +580,14 @@ function CameraRoll({
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // DIRECT PHOTO EDITING
+
+  const [editingMemory, setEditingMemory] =
+    useState(null);
+
+  const editorSavedRef = useRef(false);
+  const closingEditorRef = useRef(false);
 
   // MULTIPLE SELECTION
 
@@ -697,6 +710,67 @@ function CameraRoll({
     (memory) => memory.type === "video"
   ).length;
 
+  // =====================================
+  // DIRECT EDITING FROM MEMORIES
+  // =====================================
+
+  function editMemory(memory) {
+    if (
+      busyRef.current ||
+      !memory ||
+      memory.type === "video" ||
+      !memory.image
+    ) {
+      return;
+    }
+
+    editorSavedRef.current = false;
+
+    setError("");
+    setNotice("");
+    setSelectedId(null);
+    setEditingMemory(memory);
+  }
+
+  function handleEditorSaved() {
+    editorSavedRef.current = true;
+  }
+
+  async function closeEditor() {
+    if (closingEditorRef.current) return;
+
+    closingEditorRef.current = true;
+
+    try {
+      const updatedMemories = await getMemories();
+
+      setMemories(updatedMemories);
+
+      if (editorSavedRef.current) {
+        // Show the new copy even if the original
+        // was opened through a different category.
+
+        setCategory("all");
+        setSearch("");
+        setSelectedIds([]);
+        setSelectionMode(false);
+
+        setNotice("♡ Edited memory saved!");
+      }
+
+      onMemoriesChange?.();
+    } catch (err) {
+      console.error(err);
+
+      setError("Could not refresh your memories.");
+    } finally {
+      setEditingMemory(null);
+
+      editorSavedRef.current = false;
+      closingEditorRef.current = false;
+    }
+  }
+
   // MULTI-SELECTION CONTROLS
 
   function startSelection() {
@@ -791,7 +865,7 @@ function CameraRoll({
 
   useEffect(() => {
     function handleKeyDown(event) {
-      if (busyRef.current) return;
+      if (busyRef.current || editingMemory) return;
 
       if (event.key === "Escape") {
         if (selectedId !== null) {
@@ -845,12 +919,19 @@ function CameraRoll({
     selectedIndex,
     filteredMemories,
     selectionMode,
+    editingMemory,
   ]);
 
   // PREVENT BACKGROUND SCROLL
 
   useEffect(() => {
-    if (!embedded && selectedId === null) return;
+    if (
+      !embedded &&
+      selectedId === null &&
+      !editingMemory
+    ) {
+      return;
+    }
 
     const previousOverflow =
       document.body.style.overflow;
@@ -861,7 +942,7 @@ function CameraRoll({
       document.body.style.overflow =
         previousOverflow;
     };
-  }, [embedded, selectedId]);
+  }, [embedded, selectedId, editingMemory]);
 
   // FAVORITES
 
@@ -1179,6 +1260,28 @@ function CameraRoll({
     setSelectedIds([]);
     setError("");
   }
+
+  // =====================================
+  // OPEN GALLERY EDITOR
+  // =====================================
+
+  if (editingMemory) {
+    return (
+      <div className="memory-editor-overlay">
+        <GalleryEditor
+          key={editingMemory.id}
+          initialPhoto={editingMemory.image}
+          fromMemories={true}
+          onBack={closeEditor}
+          onSaved={handleEditorSaved}
+        />
+      </div>
+    );
+  }
+
+  // =====================================
+  // MAIN MEMORIES INTERFACE
+  // =====================================
 
   return (
     <div
@@ -1634,6 +1737,24 @@ function CameraRoll({
 
           <div className="memory-viewer-actions">
 
+            {/* NEW EDIT BUTTON */}
+
+            {selectedMemory.type !== "video" &&
+              selectedMemory.image && (
+                <button
+                  className="memory-edit-button"
+                  disabled={busy}
+                  onClick={() =>
+                    editMemory(selectedMemory)
+                  }
+                >
+                  <span>✎</span>
+                  EDIT
+                </button>
+              )}
+
+            {/* SHARE */}
+
             <button
               disabled={busy}
               onClick={() =>
@@ -1643,6 +1764,8 @@ function CameraRoll({
               <span>↗</span>
               SHARE
             </button>
+
+            {/* FAVORITE */}
 
             <button
               disabled={busy}
@@ -1659,6 +1782,8 @@ function CameraRoll({
               FAVORITE
             </button>
 
+            {/* SAVE */}
+
             <button
               disabled={busy}
               onClick={() =>
@@ -1668,6 +1793,8 @@ function CameraRoll({
               <span>↓</span>
               SAVE
             </button>
+
+            {/* DELETE */}
 
             <button
               className="memory-delete-button"

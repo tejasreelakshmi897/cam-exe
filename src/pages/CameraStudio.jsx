@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { filters } from "../data/filters";
-import {
-  saveMemory,
-  getMemories,
-  deleteMemory,
-  updateMemory,
-} from "../utils/memoryStorage";
+import { saveMemory, getMemories } from "../utils/memoryStorage";
 import { enhanceImage } from "../utils/imageProcessor";
+import CameraRoll from "./CameraRoll";
+
 import "./CameraStudio.css";
 import "./CameraStudioFullscreen.css";
 
@@ -69,6 +66,9 @@ function CameraStudio({ onBack }) {
   const canvasRef = useRef(null);
   const timerRef = useRef(null);
   const capturingRef = useRef(false);
+  const swipeRef = useRef(null);
+  const captureTokenRef = useRef(0);
+  const savedPhotoRef = useRef(null);
 
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState("");
@@ -76,21 +76,14 @@ function CameraStudio({ onBack }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mode, setMode] = useState("photo");
 
-  // FULL SCREEN
-
   const [fullscreen, setFullscreen] = useState(false);
   const [screenRatio, setScreenRatio] = useState(getScreenRatio);
 
   const [capturedPhoto, setCapturedPhoto] = useState(null);
   const [latestPhoto, setLatestPhoto] = useState(null);
   const [memoriesOpen, setMemoriesOpen] = useState(false);
-  const [memories, setMemories] = useState([]);
-  const [activeId, setActiveId] = useState(null);
-  const [galleryError, setGalleryError] = useState("");
-  const [galleryLoading, setGalleryLoading] = useState(false);
-  const swipeRef = useRef(null);
-  const gallerySwipeRef = useRef(null);
-const [sessionCount, setSessionCount] = useState(0);
+  const [sessionCount, setSessionCount] = useState(0);
+
   const [countdown, setCountdown] = useState(null);
   const [capturing, setCapturing] = useState(false);
   const [flashActive, setFlashActive] = useState(false);
@@ -121,7 +114,9 @@ const [sessionCount, setSessionCount] = useState(0);
 
   const [presetName, setPresetName] = useState("");
 
+  // ==========================================
   // REMEMBER SETTINGS
+  // ==========================================
 
   useEffect(() => {
     localStorage.setItem(
@@ -151,7 +146,9 @@ const [sessionCount, setSessionCount] = useState(0);
     );
   }, [presets]);
 
+  // ==========================================
   // SCREEN SIZE
+  // ==========================================
 
   useEffect(() => {
     function handleResize() {
@@ -165,31 +162,45 @@ const [sessionCount, setSessionCount] = useState(0);
     };
   }, []);
 
-  // FULL SCREEN SCROLL LOCK
+  // ==========================================
+  // FULLSCREEN SCROLL LOCK
+  // ==========================================
 
   useEffect(() => {
-    if (!fullscreen && !memoriesOpen) return;
+    if (!fullscreen) return;
 
     const previousOverflow = document.body.style.overflow;
 
     document.body.style.overflow = "hidden";
 
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [fullscreen]);
+
+  useEffect(() => {
     function handleKeyDown(event) {
-      if (event.key === "Escape") {
-        if (memoriesOpen) setMemoriesOpen(false);
-        else setFullscreen(false);
+      if (memoriesOpen) return;
+
+      if (
+        event.key === "Escape" &&
+        fullscreen &&
+        !capturingRef.current
+      ) {
+        setFullscreen(false);
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [fullscreen, memoriesOpen]);
 
-  // CAMERA STREAM
+  // ==========================================
+  // HIGH QUALITY CAMERA STREAM
+  // ==========================================
 
   useEffect(() => {
     if (!cameraOn) return;
@@ -222,17 +233,20 @@ const [sessionCount, setSessionCount] = useState(0);
 
         currentStream = stream;
         streamRef.current = stream;
-        const cameraSettings = stream.getVideoTracks()[0].getSettings();
 
-console.log("CAM.exe Camera Quality:", {
-  width: cameraSettings.width,
-  height: cameraSettings.height,
-  frameRate: cameraSettings.frameRate,
-  megapixels: (
-    (cameraSettings.width * cameraSettings.height) /
-    1000000
-  ).toFixed(2),
-});
+        const settings = stream
+          .getVideoTracks()[0]
+          .getSettings();
+
+        console.log("CAM.exe Camera Quality:", {
+          width: settings.width,
+          height: settings.height,
+          frameRate: settings.frameRate,
+          megapixels: (
+            (settings.width * settings.height) /
+            1000000
+          ).toFixed(2),
+        });
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -269,29 +283,43 @@ console.log("CAM.exe Camera Quality:", {
     };
   }, [cameraOn, facingMode]);
 
-  // RECONNECT PREVIEW WHEN SWITCHING SCREEN MODES
+  // ==========================================
+  // RECONNECT CAMERA PREVIEW
+  // ==========================================
 
   useEffect(() => {
-    if (
-      cameraOn &&
-      videoRef.current &&
-      streamRef.current
-    ) {
-      videoRef.current.srcObject = streamRef.current;
+    const video = videoRef.current;
 
-      videoRef.current.play().catch(console.error);
+    if (!cameraOn || !video || !streamRef.current) {
+      return;
     }
-  }, [fullscreen, cameraOn]);
+
+    video.srcObject = streamRef.current;
+
+    if (memoriesOpen) {
+      video.pause();
+    } else {
+      video.play().catch(console.error);
+    }
+  }, [fullscreen, cameraOn, memoriesOpen]);
 
   useEffect(() => {
     return () => {
+      captureTokenRef.current += 1;
+
       if (timerRef.current !== null) {
         clearInterval(timerRef.current);
       }
     };
   }, []);
 
+  // ==========================================
+  // CAMERA CONTROLS
+  // ==========================================
+
   function cancelCountdown() {
+    captureTokenRef.current += 1;
+
     if (timerRef.current !== null) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -315,6 +343,8 @@ console.log("CAM.exe Camera Quality:", {
   }
 
   function switchCamera() {
+    if (capturingRef.current) return;
+
     cancelCountdown();
 
     setFacingMode((previous) =>
@@ -323,6 +353,8 @@ console.log("CAM.exe Camera Quality:", {
   }
 
   function openFullscreen() {
+    if (capturingRef.current) return;
+
     setScreenRatio(getScreenRatio());
     setSettingsOpen(false);
     setFullscreen(true);
@@ -333,6 +365,8 @@ console.log("CAM.exe Camera Quality:", {
   }
 
   function exitFullscreen() {
+    if (capturingRef.current) return;
+
     cancelCountdown();
     setFullscreen(false);
   }
@@ -353,7 +387,6 @@ console.log("CAM.exe Camera Quality:", {
 
   function changeTimer() {
     const timers = [0, 3, 5, 10];
-
     const index = timers.indexOf(cameraSettings.timer);
 
     updateCameraSetting(
@@ -362,7 +395,9 @@ console.log("CAM.exe Camera Quality:", {
     );
   }
 
-  // CUSTOM PRESETS
+  // ==========================================
+  // CUSTOM FILTER PRESETS
+  // ==========================================
 
   function savePreset() {
     const name = presetName.trim();
@@ -372,10 +407,14 @@ console.log("CAM.exe Camera Quality:", {
       return;
     }
 
+    const id =
+      globalThis.crypto?.randomUUID?.() ||
+      `${Date.now()}-${Math.random()}`;
+
     setPresets((previous) => [
       ...previous,
       {
-        id: crypto.randomUUID(),
+        id,
         name,
         filter: selectedFilter,
         adjustments: { ...adjustments },
@@ -405,24 +444,30 @@ console.log("CAM.exe Camera Quality:", {
     setMessage("Preset deleted.");
   }
 
+  // ==========================================
   // FILTER EFFECTS
+  // ==========================================
 
   const activeFilter = filters.find(
     (filter) => filter.name === selectedFilter
   );
 
+  const baseEffect =
+    activeFilter?.effect &&
+    activeFilter.effect.trim() !== "none"
+      ? activeFilter.effect
+      : "";
+
   const videoEffect = `
-    ${activeFilter?.effect || ""}
+    ${baseEffect}
     brightness(${adjustments.brightness}%)
     contrast(${adjustments.contrast}%)
     saturate(${adjustments.saturation}%)
     sepia(${adjustments.warmth / 200})
-  `;
+  `.trim();
 
   const isCreamy =
     selectedFilter === "Creamy Soft Glow";
-
-  // ALL SIX ASPECT RATIOS
 
   const currentRatio =
     cameraSettings.ratio === "FULL"
@@ -431,7 +476,9 @@ console.log("CAM.exe Camera Quality:", {
 
   const previewRatio = String(currentRatio);
 
+  // ==========================================
   // TAKE PHOTO
+  // ==========================================
 
   function takePhoto() {
     const video = videoRef.current;
@@ -441,7 +488,9 @@ console.log("CAM.exe Camera Quality:", {
       return;
     }
 
-    if (capturingRef.current) return;
+    if (capturingRef.current || memoriesOpen) return;
+
+    const token = ++captureTokenRef.current;
 
     capturingRef.current = true;
     setCapturing(true);
@@ -461,53 +510,94 @@ console.log("CAM.exe Camera Quality:", {
           setCountdown(remaining);
         } else {
           clearInterval(timerRef.current);
-
           timerRef.current = null;
 
           setCountdown(null);
 
-          capturePhoto();
+          capturePhoto(token);
         }
       }, 1000);
     } else {
-      capturePhoto();
+      capturePhoto(token);
     }
   }
 
-  // CAPTURE PHOTO
+  // ==========================================
+  // HIGH RESOLUTION PHOTO CAPTURE
+  // ==========================================
 
-  async function capturePhoto() {
+  async function capturePhoto(token) {
     const video = videoRef.current;
     const canvas = canvasRef.current;
 
     if (!video || !canvas || !video.videoWidth) {
-      capturingRef.current = false;
-      setCapturing(false);
-      setMessage("Camera is not ready.");
+      if (token === captureTokenRef.current) {
+        capturingRef.current = false;
+        setCapturing(false);
+        setMessage("Camera is not ready.");
+      }
+
       return;
     }
 
     let still = null;
-    const track = streamRef.current?.getVideoTracks()[0];
+
+    const track =
+      streamRef.current?.getVideoTracks()[0];
+
     try {
-      if (track && typeof window.ImageCapture === "function") {
+      // TRY NATIVE HIGH RESOLUTION STILL CAPTURE
+
+      if (
+        track &&
+        typeof window.ImageCapture === "function"
+      ) {
         try {
           const camera = new window.ImageCapture(track);
-          const caps = await camera.getPhotoCapabilities().catch(() => null);
+
+          const caps = await camera
+            .getPhotoCapabilities()
+            .catch(() => null);
+
           const options = {};
-          if (caps?.imageWidth?.max) options.imageWidth = caps.imageWidth.max;
-          if (caps?.imageHeight?.max) options.imageHeight = caps.imageHeight.max;
+
+          if (caps?.imageWidth?.max) {
+            options.imageWidth = caps.imageWidth.max;
+          }
+
+          if (caps?.imageHeight?.max) {
+            options.imageHeight = caps.imageHeight.max;
+          }
+
           const blob = await camera.takePhoto(options);
+
           still = await createImageBitmap(blob);
-          if (still.width * still.height < video.videoWidth * video.videoHeight) {
+
+          if (
+            still.width * still.height <
+            video.videoWidth * video.videoHeight
+          ) {
             still.close();
             still = null;
           }
         } catch (error) {
-          console.warn("Still capture unavailable; using video frame", error);
+          console.warn(
+            "Still capture unavailable; using video frame",
+            error
+          );
         }
       }
-      if (!track || track !== streamRef.current?.getVideoTracks()[0] || track.readyState !== "live" || !capturingRef.current) return;
+
+      if (
+        token !== captureTokenRef.current ||
+        !track ||
+        track !== streamRef.current?.getVideoTracks()[0] ||
+        track.readyState !== "live" ||
+        !capturingRef.current
+      ) {
+        return;
+      }
+
       const source = still || video;
       const context = canvas.getContext("2d");
 
@@ -515,8 +605,13 @@ console.log("CAM.exe Camera Quality:", {
         throw new Error("Canvas unavailable.");
       }
 
-      const sourceWidth = still ? still.width : video.videoWidth;
-      const sourceHeight = still ? still.height : video.videoHeight;
+      const sourceWidth = still
+        ? still.width
+        : video.videoWidth;
+
+      const sourceHeight = still
+        ? still.height
+        : video.videoHeight;
 
       const ratio = currentRatio;
 
@@ -537,6 +632,7 @@ console.log("CAM.exe Camera Quality:", {
 
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = "high";
+
       context.save();
 
       // MIRROR MODE
@@ -564,44 +660,53 @@ console.log("CAM.exe Camera Quality:", {
       );
 
       context.restore();
-context.filter = "none";
+      context.filter = "none";
 
-// HIGH-QUALITY IMAGE ENHANCEMENT
+      // IMAGE ENHANCEMENT
 
-enhanceImage(canvas, {
-  noiseReduction: 0.20,
-  sharpness: 0.18,
-  lighting: 0.10,
-});
+      enhanceImage(canvas, {
+        noiseReduction: 0.20,
+        sharpness: 0.18,
+        lighting: 0.10,
+      });
 
-// APPLY SELECTED FILTER
+      // APPLY SELECTED FILTER
 
-const filterCanvas = document.createElement("canvas");
+      const filterCanvas =
+        document.createElement("canvas");
 
-filterCanvas.width = canvas.width;
-filterCanvas.height = canvas.height;
+      filterCanvas.width = canvas.width;
+      filterCanvas.height = canvas.height;
 
-const filterContext = filterCanvas.getContext("2d");
+      const filterContext =
+        filterCanvas.getContext("2d");
 
-filterContext.drawImage(canvas, 0, 0);
+      if (!filterContext) {
+        throw new Error("Filter canvas unavailable.");
+      }
 
-context.clearRect(0, 0, canvas.width, canvas.height);
+      filterContext.drawImage(canvas, 0, 0);
 
-context.save();
+      context.clearRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
 
-context.imageSmoothingEnabled = true;
-context.imageSmoothingQuality = "high";
+      context.save();
 
-context.filter = videoEffect;
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = "high";
+      context.filter = videoEffect;
 
-context.drawImage(filterCanvas, 0, 0);
+      context.drawImage(filterCanvas, 0, 0);
 
-context.restore();
-context.filter = "none";
+      context.restore();
+      context.filter = "none";
 
-// Release temporary canvas memory
-filterCanvas.width = 0;
-filterCanvas.height = 0;
+      filterCanvas.width = 0;
+      filterCanvas.height = 0;
 
       // CREAMY GOLDEN BLOOM
 
@@ -621,10 +726,7 @@ filterCanvas.height = 0;
           context.save();
 
           context.globalAlpha = 0.32;
-
-          context.globalCompositeOperation =
-            "screen";
-
+          context.globalCompositeOperation = "screen";
           context.filter =
             "blur(12px) brightness(1.3)";
 
@@ -632,6 +734,9 @@ filterCanvas.height = 0;
 
           context.restore();
         }
+
+        bloomCanvas.width = 0;
+        bloomCanvas.height = 0;
 
         context.fillStyle =
           "rgba(255, 175, 75, 0.06)";
@@ -728,7 +833,11 @@ filterCanvas.height = 0;
         const intensity =
           adjustments.grain * 0.35;
 
-        for (let i = 0; i < pixels.length; i += 4) {
+        for (
+          let i = 0;
+          i < pixels.length;
+          i += 4
+        ) {
           const noise =
             (Math.random() - 0.5) * intensity;
 
@@ -760,92 +869,126 @@ filterCanvas.height = 0;
           180
         );
       }
-      // CONTINUOUS CAPTURE
 
-const finalPhoto = canvas.toDataURL("image/png");
+      // LOSSLESS PNG EXPORT
 
-if (finalPhoto === "data:,") {
-  throw new Error("Unable to encode photo.");
-}
+      const finalPhoto =
+        canvas.toDataURL("image/png");
 
+      if (finalPhoto === "data:,") {
+        throw new Error("Unable to encode photo.");
+      }
 
+      savedPhotoRef.current = null;
 
-setPhotoDate(
-  new Date().toLocaleDateString("en-GB")
-);
+      setPhotoDate(
+        new Date().toLocaleDateString("en-GB")
+      );
 
-// Keep existing Polaroid editing workflow
+      // POLAROID MODE
 
-if (mode === "polaroid") {
-  setCapturedPhoto(finalPhoto);
-  setFullscreen(false);
+      if (mode === "polaroid") {
+        setCapturedPhoto(finalPhoto);
+        setFullscreen(false);
 
-  setMessage("Your Polaroid is ready to personalize!");
+        setMessage(
+          "Your Polaroid is ready to personalize!"
+        );
+      } else {
+        // CONTINUOUS PHOTO CAPTURE
 
-} else {
-  // Stay inside the live camera
+        setCapturedPhoto(null);
 
-  setCapturedPhoto(null);
+        try {
+          await saveMemory(
+            finalPhoto,
+            "photo",
+            "A little moment in time"
+          );
 
-  try {
-    await saveMemory(
-      finalPhoto,
-      "photo",
-      "A little moment in time"
-    );
+          if (
+            token !== captureTokenRef.current
+          ) {
+            return;
+          }
 
-    setLatestPhoto(finalPhoto);
-    setSessionCount((previous) => previous + 1);
+          setLatestPhoto(finalPhoto);
 
-    setMessage("♡ Saved to Memories");
+          setSessionCount(
+            (previous) => previous + 1
+          );
 
-  } catch (error) {
-    console.error(error);
+          setMessage("♡ Saved to Memories");
+        } catch (error) {
+          console.error(error);
 
-    // Preserve the photo for manual download
-    // if automatic saving fails.
+          if (
+            token !== captureTokenRef.current
+          ) {
+            return;
+          }
 
-    setCapturedPhoto(finalPhoto);
-    setFullscreen(false);
+          setCapturedPhoto(finalPhoto);
+          setFullscreen(false);
 
-    setMessage(
-      "Automatic saving failed. Please download your photo."
-    );
-  }
-}
-
-      
-}catch (error) {
+          setMessage(
+            "Automatic saving failed. Please download your photo."
+          );
+        }
+      }
+    } catch (error) {
       console.error(error);
-      setMessage("Unable to capture photo.");
+
+      if (token === captureTokenRef.current) {
+        setMessage("Unable to capture photo.");
+      }
     } finally {
       still?.close();
-      capturingRef.current = false;
-      setCapturing(false);
+
+      if (token === captureTokenRef.current) {
+        capturingRef.current = false;
+        setCapturing(false);
+      }
     }
   }
 
+  // ==========================================
   // DOWNLOAD NORMAL PHOTO
+  // ==========================================
 
   async function downloadPhoto() {
-    if (!capturedPhoto) return;
+    if (!capturedPhoto || capturingRef.current) {
+      return;
+    }
 
-    const link = document.createElement("a");
-
-    link.href = capturedPhoto;
-    link.download = `CAMexe-${Date.now()}.png`;
-
-    document.body.appendChild(link);
-
-    link.click();
-    link.remove();
+    capturingRef.current = true;
+    setCapturing(true);
 
     try {
-      await saveMemory(
-        capturedPhoto,
-        "photo",
-        "A little moment in time"
-      );
+      const link = document.createElement("a");
+
+      link.href = capturedPhoto;
+      link.download = `CAMexe-${Date.now()}.png`;
+
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      if (savedPhotoRef.current !== capturedPhoto) {
+        await saveMemory(
+          capturedPhoto,
+          "photo",
+          "A little moment in time"
+        );
+
+        savedPhotoRef.current = capturedPhoto;
+
+        setLatestPhoto(capturedPhoto);
+
+        setSessionCount(
+          (previous) => previous + 1
+        );
+      }
 
       setMessage(
         "Photo downloaded and saved to Camera Roll!"
@@ -854,15 +997,25 @@ if (mode === "polaroid") {
       console.error(error);
 
       setMessage(
-        "Photo downloaded, but could not save to Camera Roll."
+        "Unable to complete photo saving."
       );
+    } finally {
+      capturingRef.current = false;
+      setCapturing(false);
     }
   }
 
-  // DOWNLOAD POLAROID
+  // ==========================================
+  // HIGH RESOLUTION POLAROID EXPORT
+  // ==========================================
 
   async function downloadPolaroid() {
-    if (!capturedPhoto) return;
+    if (!capturedPhoto || capturingRef.current) {
+      return;
+    }
+
+    capturingRef.current = true;
+    setCapturing(true);
 
     try {
       const image = new Image();
@@ -880,17 +1033,23 @@ if (mode === "polaroid") {
         throw new Error("Canvas unavailable.");
       }
 
-      const scale = Math.max(1, image.naturalWidth / 770);
+      const scale = Math.max(
+        1,
+        image.naturalWidth / 770
+      );
+
       const width = Math.round(900 * scale);
       const padding = Math.round(65 * scale);
 
       const photoWidth = width - padding * 2;
 
       const photoHeight = Math.round(
-        photoWidth * (image.height / image.width)
+        photoWidth *
+          (image.naturalHeight / image.naturalWidth)
       );
 
-      const bottomSpace = Math.round(200 * scale);
+      const bottomSpace =
+        Math.round(200 * scale);
 
       canvas.width = width;
 
@@ -916,7 +1075,10 @@ if (mode === "polaroid") {
         canvas.height
       );
 
-      // DRAW IMAGE
+      // DRAW PHOTO
+
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = "high";
 
       context.drawImage(
         image,
@@ -932,13 +1094,15 @@ if (mode === "polaroid") {
 
       // DRAW CAPTION
 
-      context.font = `italic ${38 * scale}px Georgia`;
+      context.font =
+        `italic ${38 * scale}px Georgia`;
 
       const captionText =
         caption.trim().slice(0, 80);
 
       if (captionText) {
-        const maxTextWidth = width - 110 * scale;
+        const maxTextWidth =
+          width - 110 * scale;
 
         const words = captionText.split(/\s+/);
 
@@ -967,13 +1131,13 @@ if (mode === "polaroid") {
           lines.push(line);
         }
 
-        const visibleLines = lines.slice(0, 2);
-
-        visibleLines.forEach((text, index) => {
+        lines.slice(0, 2).forEach((text, index) => {
           context.fillText(
             text,
             width / 2,
-            padding + photoHeight + (62 + index * 43) * scale,
+            padding +
+              photoHeight +
+              (62 + index * 43) * scale,
             maxTextWidth
           );
         });
@@ -982,7 +1146,8 @@ if (mode === "polaroid") {
       // DRAW DATE
 
       if (showDate && photoDate.trim()) {
-        context.font = `${24 * scale}px monospace`;
+        context.font =
+          `${24 * scale}px monospace`;
 
         context.globalAlpha = 0.7;
 
@@ -998,6 +1163,10 @@ if (mode === "polaroid") {
 
       const finalImage =
         canvas.toDataURL("image/png");
+
+      if (finalImage === "data:,") {
+        throw new Error("Unable to encode Polaroid.");
+      }
 
       const link = document.createElement("a");
 
@@ -1018,6 +1187,12 @@ if (mode === "polaroid") {
           captionText || "A little moment in time"
         );
 
+        setLatestPhoto(finalImage);
+
+        setSessionCount(
+          (previous) => previous + 1
+        );
+
         setMessage(
           "Polaroid downloaded and saved to Camera Roll!"
         );
@@ -1028,106 +1203,162 @@ if (mode === "polaroid") {
           "Polaroid downloaded, but could not save to Camera Roll."
         );
       }
+
+      canvas.width = 0;
+      canvas.height = 0;
     } catch (error) {
       console.error(error);
       setMessage("Unable to create Polaroid.");
+    } finally {
+      capturingRef.current = false;
+      setCapturing(false);
     }
   }
 
   function retakePhoto() {
+    if (capturingRef.current) return;
+
     setCapturedPhoto(null);
+    savedPhotoRef.current = null;
     setMessage("");
   }
 
   function handleBack() {
     closeCamera();
-    onBack();
+    onBack?.();
   }
 
-  // QUICK MEMORIES GALLERY
+  // ==========================================
+  // MEMORIES 2.0 INTEGRATION
+  // ==========================================
+
   useEffect(() => {
     let alive = true;
-    getMemories().then(items => {
-      if (alive) setLatestPhoto(items.find(item => item.type !== "video" && item.image)?.image || null);
-    }).catch(console.error);
-    return () => { alive = false; };
+
+    getMemories()
+      .then((items) => {
+        if (alive) {
+          const latest = items.find(
+            (item) =>
+              item.type !== "video" && item.image
+          );
+
+          setLatestPhoto(latest?.image || null);
+        }
+      })
+      .catch(console.error);
+
+    return () => {
+      alive = false;
+    };
   }, []);
 
-  async function openMemories() {
-    if (capturingRef.current) return;
-    setActiveId(null);
-    setGalleryError("");
-    setGalleryLoading(true);
-    setMemoriesOpen(true);
+  async function refreshLatestPhoto() {
     try {
       const items = await getMemories();
-      setMemories(items.filter(item => item.type !== "video" && item.image));
+
+      const latest = items.find(
+        (item) =>
+          item.type !== "video" && item.image
+      );
+
+      setLatestPhoto(latest?.image || null);
     } catch (error) {
-      setGalleryError("Unable to load memories.");
-    } finally {
-      setGalleryLoading(false);
+      console.error(error);
     }
   }
 
-  const activeIndex = memories.findIndex(item => item.id === activeId);
-  const activeMemory = memories[activeIndex];
-  function moveMemory(step) {
-    const next = memories[activeIndex + step];
-    if (next) setActiveId(next.id);
+  function openMemories() {
+    if (capturingRef.current) return;
+
+    setSettingsOpen(false);
+    setMemoriesOpen(true);
   }
-  function downloadMemory(item) {
-    const link = document.createElement("a");
-    link.href = item.image;
-    link.download = `CAMexe-${item.type}-${item.id}.png`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+
+  function closeMemories() {
+    setMemoriesOpen(false);
+    refreshLatestPhoto();
   }
-  async function favoriteMemory(item) {
-    try {
-      const updated = { ...item, favorite: !item.favorite };
-      await updateMemory(updated);
-      setMemories(previous => previous.map(m => m.id === item.id ? updated : m));
-    } catch { setGalleryError("Unable to update favorite."); }
+
+  // SWIPE UP TO OPEN MEMORIES
+
+  function handleSwipeStart(event) {
+    if (event.touches.length !== 1) {
+      swipeRef.current = null;
+      return;
+    }
+
+    swipeRef.current = {
+      x: event.touches[0].clientX,
+      y: event.touches[0].clientY,
+    };
   }
-  async function removeMemory(item) {
-    if (!window.confirm("Delete this memory permanently?")) return;
-    try {
-      await deleteMemory(item.id);
-      const remaining = memories.filter(m => m.id !== item.id);
-      setMemories(remaining);
-      setLatestPhoto(remaining[0]?.image || null);
-      setActiveId(null);
-    } catch { setGalleryError("Unable to delete memory."); }
+
+  function handleSwipeEnd(event) {
+    const start = swipeRef.current;
+
+    swipeRef.current = null;
+
+    if (!start || !event.changedTouches.length) {
+      return;
+    }
+
+    const touch = event.changedTouches[0];
+
+    const dx = touch.clientX - start.x;
+    const dy = start.y - touch.clientY;
+
+    if (
+      dy > 65 &&
+      dy > Math.abs(dx) * 1.4
+    ) {
+      openMemories();
+    }
   }
+
+  // LATEST PHOTO THUMBNAIL
+
   function renderMemoryButton() {
-    return <button type="button" className="studio-memory-thumbnail" onClick={openMemories} disabled={capturing} aria-label="Open memories">
-      {latestPhoto ? <img src={latestPhoto} alt="Latest capture" /> : <span>▧</span>}
-      {sessionCount > 0 && <small>{sessionCount}</small>}
-    </button>;
-  }
-  function renderMemories() {
-    const groups = new Map();
-    for (const item of memories) {
-      const date = new Date(item.createdAt).toLocaleDateString();
-      if (!groups.has(date)) groups.set(date, []);
-      groups.get(date).push(item);
-    }
-    return <section className="cam-quick-gallery" role="dialog" aria-modal="true" aria-label="Memories">
-      <header><button onClick={() => activeMemory ? setActiveId(null) : setMemoriesOpen(false)}>← BACK</button><strong>YOUR MEMORIES.</strong><button onClick={() => setMemoriesOpen(false)}>×</button></header>
-      {galleryError && <p role="alert">{galleryError}</p>}
-      {galleryLoading ? <p>LOADING MEMORIES...</p> : activeMemory ? <>
-        <p>{activeIndex + 1} / {memories.length}</p>
-        <div className="cam-memory-view" onTouchStart={e => { gallerySwipeRef.current = e.touches.length === 1 ? e.touches[0].clientX : null; }} onTouchEnd={e => { const x = gallerySwipeRef.current; gallerySwipeRef.current = null; if (x === null) return; const dx = e.changedTouches[0].clientX - x; if (Math.abs(dx) > 45) moveMemory(dx < 0 ? 1 : -1); }}>
-          <img src={activeMemory.image} alt="Saved memory" />
-        </div>
-        <div className="cam-memory-filmstrip">{memories.map(item => <button key={item.id} className={item.id === activeId ? "active" : ""} onClick={() => setActiveId(item.id)}><img loading="lazy" src={item.image} alt="Memory thumbnail" /></button>)}</div>
-        <div className="cam-memory-actions"><button disabled={activeIndex === 0} onClick={() => moveMemory(-1)}>‹</button><button onClick={() => downloadMemory(activeMemory)}>DOWNLOAD</button><button onClick={() => favoriteMemory(activeMemory)}>{activeMemory.favorite ? "♥" : "♡"}</button><button onClick={() => removeMemory(activeMemory)}>DELETE</button><button disabled={activeIndex === memories.length - 1} onClick={() => moveMemory(1)}>›</button></div>
-      </> : <div className="cam-memory-scroll">{!memories.length && <p>YOUR NEXT MEMORY AWAITS.</p>}{Array.from(groups, ([date, items]) => <section key={date}><h3>{date}</h3><div className="cam-memory-grid">{items.map(item => <button key={item.id} onClick={() => setActiveId(item.id)}><img loading="lazy" src={item.image} alt={item.caption || "Memory"} />{item.favorite && <small>♥</small>}</button>)}</div></section>)}</div>}
-    </section>;
+    return (
+      <button
+        type="button"
+        className="studio-memory-thumbnail"
+        onClick={openMemories}
+        disabled={capturing}
+        aria-label="Open memories"
+      >
+        {latestPhoto ? (
+          <img
+            src={latestPhoto}
+            alt="Latest capture"
+          />
+        ) : (
+          <span>▧</span>
+        )}
+
+        {sessionCount > 0 && (
+          <small>{sessionCount}</small>
+        )}
+      </button>
+    );
   }
 
+  // USE THE NEW CAMERAROLL COMPONENT
+  // NO OLD BUILT-IN GALLERY
+
+  function renderMemories() {
+    return (
+      <CameraRoll
+        embedded={true}
+        onBack={closeMemories}
+        onMemoriesChange={refreshLatestPhoto}
+      />
+    );
+  }
+
+  // ==========================================
   // SHARED CAMERA VIEWFINDER
+  // ==========================================
 
   function renderViewfinder() {
     return (
@@ -1150,7 +1381,6 @@ if (mode === "polaroid") {
                 width: "100%",
                 height: "100%",
                 objectFit: "cover",
-
                 transform:
                   facingMode === "user" &&
                   cameraSettings.mirror
@@ -1222,6 +1452,10 @@ if (mode === "polaroid") {
     );
   }
 
+  // ==========================================
+  // MAIN CAMERA INTERFACE
+  // ==========================================
+
   return (
     <div className="studio-page">
 
@@ -1238,12 +1472,13 @@ if (mode === "polaroid") {
 
         <button
           onClick={() => setSettingsOpen(true)}
+          disabled={capturing}
         >
           SETTINGS
         </button>
       </header>
 
-      {/* FULL SCREEN CAMERA */}
+      {/* FULLSCREEN CAMERA */}
 
       {fullscreen ? (
         <div
@@ -1254,7 +1489,10 @@ if (mode === "polaroid") {
         >
           <div className="studio-fullscreen-header">
 
-            <button onClick={exitFullscreen}>
+            <button
+              onClick={exitFullscreen}
+              disabled={capturing}
+            >
               × EXIT
             </button>
 
@@ -1270,11 +1508,19 @@ if (mode === "polaroid") {
 
           {/* LARGE CAMERA PREVIEW */}
 
-          <div className="studio-fullscreen-preview" onTouchStart={e => { swipeRef.current = e.touches.length === 1 ? e.touches[0].clientY : null; }} onTouchEnd={e => { const y = swipeRef.current; swipeRef.current = null; if (y !== null && y - e.changedTouches[0].clientY > 65) openMemories(); }}>
+          <div
+            className="studio-fullscreen-preview"
+            onTouchStart={handleSwipeStart}
+            onTouchEnd={handleSwipeEnd}
+            onTouchCancel={() => {
+              swipeRef.current = null;
+            }}
+            style={{ touchAction: "pan-x" }}
+          >
             {renderViewfinder()}
           </div>
 
-          {/* FULL SCREEN CONTROLS */}
+          {/* FULLSCREEN CONTROLS */}
 
           <div className="studio-fullscreen-controls">
 
@@ -1325,7 +1571,7 @@ if (mode === "polaroid") {
 
             </div>
 
-            {/* FLASH AND TIMER */}
+            {/* FLASH, TIMER AND MIRROR */}
 
             <div className="studio-fullscreen-options">
 
@@ -1405,7 +1651,7 @@ if (mode === "polaroid") {
 
             </div>
 
-            {/* SHUTTER BUTTON */}
+            {/* SHUTTER AND MEMORIES */}
 
             <div className="studio-fullscreen-actions">
 
@@ -1445,7 +1691,7 @@ if (mode === "polaroid") {
         </div>
       ) : (
 
-        /* ORIGINAL NORMAL CAMERA LAYOUT */
+        /* NORMAL CAMERA LAYOUT */
 
         <div className="studio-layout">
 
@@ -1456,6 +1702,7 @@ if (mode === "polaroid") {
             <div className="cam-mode-switch">
 
               <button
+                disabled={capturing}
                 className={
                   mode === "photo" ? "active" : ""
                 }
@@ -1465,6 +1712,7 @@ if (mode === "polaroid") {
               </button>
 
               <button
+                disabled={capturing}
                 className={
                   mode === "polaroid" ? "active" : ""
                 }
@@ -1518,10 +1766,10 @@ if (mode === "polaroid") {
               <div className="studio-filter-list">
 
                 {filters.map((filter) => (
-
                   <button
                     type="button"
                     key={filter.name}
+                    disabled={capturing}
                     className={`studio-filter ${
                       selectedFilter === filter.name
                         ? "selected"
@@ -1531,7 +1779,6 @@ if (mode === "polaroid") {
                       setSelectedFilter(filter.name)
                     }
                   >
-
                     <div
                       className="studio-filter-thumbnail"
                       style={{
@@ -1540,13 +1787,12 @@ if (mode === "polaroid") {
                     />
 
                     <span>{filter.name}</span>
-
                   </button>
-
                 ))}
 
                 <button
                   type="button"
+                  disabled={capturing}
                   className={`studio-filter ${
                     selectedFilter === "None"
                       ? "selected"
@@ -1556,24 +1802,23 @@ if (mode === "polaroid") {
                     setSelectedFilter("None")
                   }
                 >
-
                   <div className="studio-filter-thumbnail none-filter" />
 
                   <span>ORIGINAL</span>
-
                 </button>
 
               </div>
-
             </div>
 
             {/* CAMERA ACTIONS */}
 
             <div className="studio-actions">
+
               {renderMemoryButton()}
 
               <button
                 className="studio-small-button"
+                disabled={capturing}
                 onClick={() => setSettingsOpen(true)}
               >
                 SETTINGS
@@ -1607,7 +1852,6 @@ if (mode === "polaroid") {
             {/* CAPTURED PHOTO PREVIEW */}
 
             {capturedPhoto && (
-
               <div className="studio-capture-preview">
 
                 <h3>
@@ -1618,7 +1862,6 @@ if (mode === "polaroid") {
 
                 {mode === "polaroid" ? (
                   <>
-
                     {/* POLAROID PREVIEW */}
 
                     <div
@@ -1626,34 +1869,27 @@ if (mode === "polaroid") {
                       style={{
                         background:
                           frameColors[polaroidFrame],
-
                         color:
                           polaroidFrame === "Midnight"
                             ? "white"
                             : "#3d342e",
                       }}
                     >
-
                       <img
                         src={capturedPhoto}
                         alt="Polaroid photograph"
                       />
 
                       <div className="polaroid-caption">
-
                         {caption ||
                           "a little moment in time"}
-
                       </div>
 
                       {showDate && (
-
                         <div className="polaroid-date">
                           {photoDate}
                         </div>
-
                       )}
-
                     </div>
 
                     {/* POLAROID EDITOR */}
@@ -1668,7 +1904,6 @@ if (mode === "polaroid") {
 
                         {Object.keys(frameColors).map(
                           (frame) => (
-
                             <button
                               key={frame}
                               className={
@@ -1680,7 +1915,6 @@ if (mode === "polaroid") {
                                 setPolaroidFrame(frame)
                               }
                             >
-
                               <span
                                 className="polaroid-color-swatch"
                                 style={{
@@ -1690,16 +1924,13 @@ if (mode === "polaroid") {
                               />
 
                               {frame.toUpperCase()}
-
                             </button>
-
                           )
                         )}
 
                       </div>
 
                       <label>
-
                         CAPTION
 
                         <input
@@ -1711,11 +1942,9 @@ if (mode === "polaroid") {
                             setCaption(event.target.value)
                           }
                         />
-
                       </label>
 
                       <label>
-
                         DATE
 
                         <input
@@ -1726,7 +1955,6 @@ if (mode === "polaroid") {
                             setPhotoDate(event.target.value)
                           }
                         />
-
                       </label>
 
                       <label className="polaroid-date-toggle">
@@ -1749,20 +1977,26 @@ if (mode === "polaroid") {
 
                     <div className="studio-capture-buttons">
 
-                      <button onClick={retakePhoto}>
+                      <button
+                        onClick={retakePhoto}
+                        disabled={capturing}
+                      >
                         RETAKE
                       </button>
 
-                      <button onClick={downloadPolaroid}>
-                        DOWNLOAD POLAROID
+                      <button
+                        onClick={downloadPolaroid}
+                        disabled={capturing}
+                      >
+                        {capturing
+                          ? "PROCESSING..."
+                          : "DOWNLOAD POLAROID"}
                       </button>
 
                     </div>
-
                   </>
                 ) : (
                   <>
-
                     <img
                       src={capturedPhoto}
                       alt="Captured photo"
@@ -1770,15 +2004,22 @@ if (mode === "polaroid") {
 
                     <div className="studio-capture-buttons">
 
-                      <button onClick={retakePhoto}>
+                      <button
+                        onClick={retakePhoto}
+                        disabled={capturing}
+                      >
                         RETAKE
                       </button>
 
-                      <button onClick={downloadPhoto}>
+                      <button
+                        onClick={downloadPhoto}
+                        disabled={capturing}
+                      >
                         DOWNLOAD PHOTO
                       </button>
 
                       <button
+                        disabled={capturing}
                         onClick={() =>
                           setMode("polaroid")
                         }
@@ -1787,12 +2028,10 @@ if (mode === "polaroid") {
                       </button>
 
                     </div>
-
                   </>
                 )}
 
               </div>
-
             )}
 
           </div>
@@ -1814,6 +2053,7 @@ if (mode === "polaroid") {
             </p>
 
             <button
+              disabled={capturing}
               onClick={() => setSettingsOpen(true)}
             >
               CUSTOMIZE CAMERA
@@ -1826,29 +2066,36 @@ if (mode === "polaroid") {
               FULL SCREEN CAMERA
             </button>
 
-            {cameraOn && (
+            <button
+              onClick={openMemories}
+              disabled={capturing}
+            >
+              VIEW MEMORIES
+            </button>
 
-              <button onClick={closeCamera}>
+            {cameraOn && (
+              <button
+                onClick={closeCamera}
+                disabled={capturing}
+              >
                 TURN OFF CAMERA
               </button>
-
             )}
 
           </aside>
 
         </div>
-
       )}
 
-      {/* SETTINGS DRAWER */}
+      {/* =====================================
+          SETTINGS DRAWER
+      ====================================== */}
 
-      {settingsOpen && !fullscreen && (
-
+      {settingsOpen && !fullscreen && !memoriesOpen && (
         <div
           className="studio-drawer-backdrop"
           onClick={() => setSettingsOpen(false)}
         >
-
           <div
             className="studio-drawer"
             role="dialog"
@@ -1858,7 +2105,6 @@ if (mode === "polaroid") {
               event.stopPropagation()
             }
           >
-
             <div className="studio-drawer-header">
 
               <h2>CAMERA SETTINGS</h2>
@@ -1886,17 +2132,13 @@ if (mode === "polaroid") {
               ["glow", 0, 100],
               ["vignette", 0, 100],
             ].map(([name, min, max]) => (
-
               <label
                 className="studio-slider"
                 key={name}
               >
-
                 <span>
-
                   {name.toUpperCase()} —{" "}
                   {adjustments[name]}
-
                 </span>
 
                 <input
@@ -1911,9 +2153,7 @@ if (mode === "polaroid") {
                     )
                   }
                 />
-
               </label>
-
             ))}
 
             <button
@@ -1932,7 +2172,6 @@ if (mode === "polaroid") {
             <h3>02 / CAMERA CONTROLS</h3>
 
             <label className="studio-toggle">
-
               Mirror Mode
 
               <input
@@ -1945,11 +2184,9 @@ if (mode === "polaroid") {
                   )
                 }
               />
-
             </label>
 
             <label className="studio-toggle">
-
               Flash
 
               <input
@@ -1962,11 +2199,9 @@ if (mode === "polaroid") {
                   )
                 }
               />
-
             </label>
 
             <label className="studio-select">
-
               Countdown
 
               <select
@@ -1978,31 +2213,16 @@ if (mode === "polaroid") {
                   )
                 }
               >
-
-                <option value={0}>
-                  Off
-                </option>
-
-                <option value={3}>
-                  3 seconds
-                </option>
-
-                <option value={5}>
-                  5 seconds
-                </option>
-
-                <option value={10}>
-                  10 seconds
-                </option>
-
+                <option value={0}>Off</option>
+                <option value={3}>3 seconds</option>
+                <option value={5}>5 seconds</option>
+                <option value={10}>10 seconds</option>
               </select>
-
             </label>
 
-            {/* UPDATED ASPECT RATIOS */}
+            {/* ASPECT RATIOS */}
 
             <label className="studio-select">
-
               Aspect Ratio
 
               <select
@@ -2014,7 +2234,6 @@ if (mode === "polaroid") {
                   )
                 }
               >
-
                 <option value="1:1">
                   1:1 Square
                 </option>
@@ -2038,9 +2257,7 @@ if (mode === "polaroid") {
                 <option value="FULL">
                   FULL Screen
                 </option>
-
               </select>
-
             </label>
 
             <p className="studio-note">
@@ -2076,22 +2293,13 @@ if (mode === "polaroid") {
               )}
 
               {presets.map((preset) => (
-
                 <div
                   className="studio-preset"
                   key={preset.id}
                 >
-
                   <div>
-
-                    <strong>
-                      {preset.name}
-                    </strong>
-
-                    <small>
-                      {preset.filter}
-                    </small>
-
+                    <strong>{preset.name}</strong>
+                    <small>{preset.filter}</small>
                   </div>
 
                   <div>
@@ -2113,21 +2321,22 @@ if (mode === "polaroid") {
                     </button>
 
                   </div>
-
                 </div>
-
               ))}
 
             </div>
 
           </div>
-
         </div>
-
       )}
 
+      {/* =====================================
+          NEW MEMORIES 2.0
+      ====================================== */}
+
       {memoriesOpen && renderMemories()}
-      {/* HIDDEN CAPTURE CANVAS */}
+
+      {/* HIDDEN HIGH RESOLUTION CAPTURE CANVAS */}
 
       <canvas
         ref={canvasRef}

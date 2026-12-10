@@ -1058,3 +1058,55 @@
     scroll-behavior: auto;
   }
 }
+/* =================================
+   DIRECT EDITING FROM MEMORIES
+================================= */
+
+.memory-editor-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483600;
+
+  width: 100%;
+  height: 100dvh;
+
+  overflow-y: auto;
+  overflow-x: hidden;
+
+  background: #f5f0e8;
+
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.memory-viewer-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: none;
+}
+
+.memory-viewer-actions button {
+  min-width: 0;
+}
+
+.memory-viewer-actions button:first-child {
+  color: #dfb5a5;
+}
+
+@media (max-width: 550px) {
+  .memory-viewer-actions {
+    gap: 3px;
+    padding: 12px 4px;
+  }
+
+  .memory-viewer-actions button {
+    padding: 8px 2px;
+    font-size: 8px;
+    letter-spacing: 0.3px;
+  }
+
+  .memory-viewer-actions button span {
+    font-size: 23px;
+  }
+}

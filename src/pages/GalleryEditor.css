@@ -508,3 +508,47 @@
     font-size: 9px;
   }
 }
+/* =================================
+   MEMORY EDITOR SUCCESS MESSAGE
+================================= */
+
+.gallery-success {
+  margin-top: 18px;
+  padding: 18px;
+
+  background: #f3e4db;
+  border: 1px solid #d9b5a7;
+  border-radius: 6px;
+
+  text-align: center;
+  color: #79574c;
+}
+
+.gallery-success p {
+  font-size: 13px;
+  margin: 0;
+}
+
+.gallery-success button {
+  margin-top: 15px;
+  padding: 12px 18px;
+
+  background: #d99a9a;
+  border: 1px solid #d99a9a;
+  border-radius: 3px;
+
+  color: #292521;
+
+  font-family: "DM Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 1px;
+}
+
+.gallery-success button:hover {
+  background: #ce8989;
+}
+
+.gallery-page button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
